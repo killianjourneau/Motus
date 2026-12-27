@@ -93,6 +93,29 @@ module.exports = async function ({ groupe, verifie, ok, egal, vide, RACINE }) {
     ok(/else if\(royAbsences >= 6\) royHorsSalle\("Tu n'es plus dans cette salle\."\)/.test(idx), "sortie de salle trop rapide");
   });
 
+  verifie("demandes de récupération de compte (2.7.6) : le nouveau code ne va qu'au demandeur", () => {
+    const v214 = sql.slice(sql.indexOf("-- v2.14 — Demandes de récupération de compte"));
+    ok(v214.length > 500, "section v2.14 absente");
+    ok(/alter table compte_demandes enable row level security;\s*revoke all on compte_demandes from anon, authenticated;/.test(v214), "table des demandes lisible");
+    ok(/case when d\.statut = 'accepte' then d\.nouveau_code end\s+from compte_demandes d\s+where d\.demandeur = p_id/.test(v214), "le code doit n'aller qu'au demandeur");
+    ok(/create or replace function admin_demande_traiter[\s\S]*?if not is_admin\(p_admin\) then return 'interdit'/.test(v214), "rendre un compte : réservé aux administrateurs");
+    ok(/v_new := compte_nouveau_code\(v_cible\)/.test(v214), "le compte rendu doit changer de code");
+    const prof = lire("profiles/profile.js");
+    ok(/id="demandeOuvrir"/.test(prof) && /rpcP\("compte_demander"/.test(prof) && /basculerVers\(r\.code\)/.test(prof), "formulaire et retour automatique du compte");
+  });
+
+  verifie("profil ancien sans eloGames : ses compteurs sont quand même complétés", () => {
+    const prof = lire("profiles/profile.js");
+    ok(/if \(!state\.b\) state\.b = freshCounters\(\);\s*else \{ var f = freshCounters\(\);/.test(prof), "le « else » des compteurs doit suivre directement le test de state.b");
+  });
+
+  verifie("paramètres : raccourci sur l'écran d'accueil, sans toucher au thème", () => {
+    const idx = lire("index.html");
+    ok(/id="installBtn"/.test(idx) && /addEventListener\("beforeinstallprompt"/.test(idx), "bouton d'installation");
+    ok(/Sur l'écran d'accueil/.test(idx), "consigne iPhone");
+    ok(/querySelectorAll\("\.perso-th\[data-th\]"\)/.test(idx), "seuls les boutons de thème changent le thème");
+  });
+
   verifie("le masque calculé par le jeu est celui de la base", () => {
     const src = lire("profiles/profile.js");
     const debut = src.indexOf("  function md5hex(str) {"), fin = src.indexOf("  function todayStr()");

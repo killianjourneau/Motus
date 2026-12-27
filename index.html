@@ -453,6 +453,14 @@
   .aj-cherche{ display:flex; gap:8px; margin-bottom:10px; } .aj-cherche .duel-in{ margin:0; flex:1; } .aj-cherche .btn{ width:auto; height:auto; margin:0; padding:0 18px; }
   .aj-l{ display:flex; flex-direction:column; align-items:flex-start; width:100%; border:none; text-align:left; cursor:pointer;
     background:var(--cell); color:var(--ink); border-radius:11px; padding:9px 12px; margin-bottom:6px; box-shadow:inset 0 0 0 1.5px var(--cell-edge); }
+  .dm-c{ background:var(--cell); border-radius:12px; padding:10px 12px; margin:8px 0; box-shadow:inset 0 0 0 1.5px var(--cell-edge); text-align:left; }
+  .dm-t{ display:flex; justify-content:space-between; gap:8px; align-items:baseline; }
+  .dm-t span, .dm-a{ font-size:12px; color:var(--ink-dim); }
+  .dm-m{ margin:6px 0; font-size:13.5px; white-space:pre-wrap; }
+  .dm-b{ display:flex; gap:8px; margin-top:6px; }
+  .dm-b .btn{ flex:1; }
+  .dm-cand{ display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 0; border-top:1px solid var(--cell-edge); font-size:13px; }
+  .dm-cand .btn{ flex:none; }
   .aj-l span{ font-size:12px; color:var(--ink-dim); }
   .aj-nom{ text-align:center; font-size:20px; margin:0 0 6px; }
   .aj-tab{ max-height:320px; overflow:auto; border-radius:11px; background:var(--cell); }
@@ -1108,6 +1116,9 @@
           <button class="admin-tuile" id="adminGoPropos">
             <span class="e">📥</span><b>Propositions</b><i id="adminNbPropos">à valider</i>
           </button>
+          <button class="admin-tuile" id="adminGoDemandes">
+            <span class="e">🆘</span><b>Comptes perdus</b><i id="adminNbDemandes">demandes de récupération</i>
+          </button>
           <button class="admin-tuile" id="adminGoNoel">
             <span class="e">🎄</span><b>Aperçu de Noël</b><i>Tester le calendrier avant l'heure</i>
           </button>
@@ -1136,6 +1147,13 @@
           <button class="btn ghost" id="noelApercuStop">Arrêter l'aperçu</button>
         </div>
         <button class="btn ghost" id="adminRetour4">Retour</button>
+      </div>
+
+      <div id="adminDemandes" style="display:none">
+        <p class="sub">Retrouve le compte d'après le pseudo et le message, puis rends-le : il reçoit un nouveau code,
+          que seul l'appareil qui a demandé récupère (l'ancien code ne marche plus nulle part).</p>
+        <div id="demandesListe"></div>
+        <button class="btn ghost" id="adminRetour5">Retour</button>
       </div>
 
       <div id="adminPropos" style="display:none">
@@ -1619,11 +1637,14 @@
         + '<p class="perso-t">Notifications</p>'
         + '<div class="perso-themes"><button class="perso-th" id="notifBtn"></button></div>'
         + '<p class="perso-hint" id="notifHint"></p>'
+        + '<p class="perso-t">Raccourci</p>'
+        + '<div class="perso-themes"><button class="perso-th" id="installBtn"></button></div>'
+        + '<p class="perso-hint" id="installHint"></p>'
         + '<p class="perso-t">Couleur d\'accent</p>'
         + '<div class="perso-swatches">'
         + accentsDispo().map(a=>`<button class="perso-sw" data-accent="${a.id}" title="${a.n}"><span class="perso-dot" style="background:${a.c}"></span></button>`).join("")
         + '</div></div>';
-      box.querySelectorAll(".perso-th").forEach(b=>b.addEventListener("click", ()=>{
+      box.querySelectorAll(".perso-th[data-th]").forEach(b=>b.addEventListener("click", ()=>{
         theme = b.dataset.th; store.set("motus.theme",theme); applyTheme(); markPersonalizeSel();
       }));
       box.querySelectorAll(".perso-sw").forEach(b=>b.addEventListener("click", ()=>{
@@ -1643,6 +1664,8 @@
         sonPaint();
         if(sonActif) son("correct");   // un aperçu immédiat, sinon on doute
       });
+      const ib = box.querySelector("#installBtn");
+      if(ib) ib.addEventListener("click", installer);
       const nb = box.querySelector("#notifBtn");
       if(nb) nb.addEventListener("click", ()=>{
         if(notifState()==="on"){ notifDisable(); notifPaint(); }
@@ -1651,10 +1674,75 @@
       box.dataset.built="1";
     }
     markPersonalizeSel();
+    installPaint();
   }
   function clavierPaint(){
     const b=$("clavierBtn"); if(!b) return;
     b.textContent = entreeADroite ? "⌫ à gauche · ENTRÉE à droite" : "ENTRÉE à gauche · ⌫ à droite";
+  }
+  /* ---------- Raccourci sur l'écran d'accueil (installation de l'appli) ----------
+     Chrome, Edge, Samsung Internet (Android, ordinateur) : le navigateur
+     propose l'installation (beforeinstallprompt), on la déclenche au clic.
+     iPhone / iPad : aucune installation par le site, il faut passer par
+     « Partager → Sur l'écran d'accueil » — on l'explique. */
+  let invitInstall = null;
+  window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); invitInstall = e; installPaint(); });
+  window.addEventListener("appinstalled", ()=>{
+    invitInstall = null; store.set("motus.installe", true); installPaint();
+    toast("📲 Mot en Six est sur ton écran d'accueil", 3200);
+  });
+  function estInstalle(){
+    return (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  }
+  function plateforme(){
+    const ua = navigator.userAgent || "";
+    if(/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "ios";
+    if(/Android/.test(ua)) return "android";
+    return "ordi";
+  }
+  function installPaint(){
+    const b=$("installBtn"), h=$("installHint"); if(!b) return;
+    if(estInstalle()){
+      b.textContent = "✓ Déjà sur ton écran d'accueil"; b.disabled = true; b.classList.add("on");
+      if(h) h.textContent = "Tu joues depuis l'appli installée.";
+      return;
+    }
+    b.disabled = false; b.classList.remove("on");
+    b.textContent = plateforme()==="ordi" ? "📲 Installer Mot en Six" : "📲 Ajouter à l'écran d'accueil";
+    if(h) h.textContent = "Une icône Mot en Six, comme une appli : le jeu s'ouvre en plein écran, même hors ligne.";
+  }
+  function installer(){
+    const h = $("installHint");
+    if(invitInstall){
+      const e = invitInstall; invitInstall = null;
+      e.prompt();
+      (e.userChoice || Promise.resolve({})).then(c=>{
+        if(c && c.outcome === "accepted") mesureJour("installe");
+        installPaint();
+      });
+      return;
+    }
+    // pas d'installation possible par le site : la marche à suivre
+    const ua = navigator.userAgent || "", p = plateforme();
+    let t;
+    if(p === "ios"){
+      t = /CriOS|EdgiOS/.test(ua)
+        ? "Touche le bouton Partager ⬆️ (en haut à droite), puis « Sur l'écran d'accueil »."
+        : /FxiOS/.test(ua)
+        ? "Ouvre le menu ☰, puis Partager ⬆️ et « Sur l'écran d'accueil »."
+        : "Dans Safari : touche le bouton Partager ⬆️ en bas de l'écran, puis « Sur l'écran d'accueil ».";
+    } else if(p === "android"){
+      t = /SamsungBrowser/.test(ua)
+        ? "Ouvre le menu ☰ en bas, puis « Ajouter page à » et « Écran d'accueil »."
+        : /Firefox/.test(ua)
+        ? "Ouvre le menu ⋮, puis « Installer » (ou « Ajouter à l'écran d'accueil »)."
+        : "Ouvre le menu ⋮ du navigateur, puis « Installer l'application » ou « Ajouter à l'écran d'accueil ».";
+    } else {
+      t = "Dans Chrome ou Edge : clique sur l'icône d'installation à droite de la barre d'adresse (un écran avec une flèche), "
+        + "ou ouvre le menu ⋮ puis « Installer Mot en Six ». Sur téléphone, ouvre le jeu dans le navigateur et reviens ici.";
+    }
+    if(h) h.textContent = t;
+    toast("📲 " + t, 6000);
   }
   function sonPaint(){
     const b=$("sonBtn"); if(!b) return;
@@ -2810,15 +2898,22 @@
   });
   /* ---- Espace d'administration ---- */
   function adminVue(nom){
-    ["adminAccueil","adminAudience","adminPropos","adminJoueurs","adminNoel"].forEach(id=>{
+    ["adminAccueil","adminAudience","adminPropos","adminJoueurs","adminNoel","adminDemandes"].forEach(id=>{
       $(id).style.display = (id===nom) ? "" : "none";
     });
     // le tableau de bord a besoin de place
-    $("adminOverlay").querySelector(".modal").classList.toggle("large", nom==="adminAudience" || nom==="adminJoueurs");
+    $("adminOverlay").querySelector(".modal").classList.toggle("large", nom==="adminAudience" || nom==="adminJoueurs" || nom==="adminDemandes");
   }
   function adminOpen(){
     adminVue("adminAccueil");
     openOverlay("adminOverlay");
+    // comptes perdus : combien attendent une réponse
+    if(window.Profile && Profile.adminDemandes){
+      Profile.adminDemandes().then(l=>{
+        $("adminNbDemandes").textContent = l === null ? "base à mettre à jour"
+          : l.length ? l.length + " demande" + (l.length>1?"s":"") + " en attente" : "aucune en attente";
+      });
+    }
     // combien de propositions attendent : l'information utile en arrivant
     if(window.Persos && Persos.configured()){
       Persos.pending().then(rows=>{
@@ -2844,6 +2939,8 @@
   $("adminRetour2").addEventListener("click", ()=>adminOpen());
   $("adminRetour3").addEventListener("click", ()=>adminOpen());
   $("adminRetour4").addEventListener("click", ()=>adminOpen());
+  $("adminRetour5").addEventListener("click", ()=>adminOpen());
+  $("adminGoDemandes").addEventListener("click", ()=>{ adminVue("adminDemandes"); demandesDraw(); });
   $("adminGoNoel").addEventListener("click", ()=>adminVue("adminNoel"));
   $("noelApercuGo").addEventListener("click", ()=>{
     const d = $("noelDate").value;
@@ -2858,6 +2955,52 @@
   $("adminGoJoueurs").addEventListener("click", ()=>{ adminVue("adminJoueurs"); $("ajQ").value = ""; joueursListe(""); });
   $("ajGo").addEventListener("click", ()=>joueursListe($("ajQ").value));
   $("ajQ").addEventListener("keydown", e=>{ if(e.key==="Enter") joueursListe($("ajQ").value); });
+
+  /* ---------- Administration : comptes perdus ----------
+     Chaque demande : le pseudo du compte perdu, le message du joueur, et le
+     profil actuel de l'appareil qui demande. « Chercher » liste les comptes
+     au pseudo proche ; « Rendre ce compte » le donne à cet appareil. */
+  function demandesDraw(){
+    const box = $("demandesListe");
+    box.innerHTML = '<p class="sub">Chargement…</p>';
+    Profile.adminDemandes().then(l=>{
+      if(l === null){ box.innerHTML = '<p class="sub">La base n\'a pas encore la section v2.14 de duel/schema.sql.</p>'; return; }
+      if(!l.length){ box.innerHTML = '<p class="sub">Aucune demande en attente.</p>'; return; }
+      box.innerHTML = l.map(d=>
+        '<div class="dm-c" data-id="'+d.id+'">'
+        + '<div class="dm-t"><b>« '+escA(d.pseudo)+' »</b><span>'+ilYa(d.created_at)+'</span></div>'
+        + (d.message ? '<p class="dm-m">'+escA(d.message)+'</p>' : '<p class="dm-m sub">(pas de message)</p>')
+        + '<p class="dm-a">Appareil qui demande : '+escA(d.appareil_pseudo||"sans pseudo")+' · '+(d.appareil_parties||0)+' parties · '+(d.appareil_xp||0)+' XP</p>'
+        + '<div class="dm-b"><button class="btn" data-a="chercher">Chercher « '+escA(d.pseudo)+' »</button>'
+        + '<button class="btn ghost" data-a="refuser">Refuser</button></div>'
+        + '<div class="dm-r"></div></div>').join("");
+      box.querySelectorAll(".dm-c").forEach(c=>{
+        const id = +c.dataset.id, d = l.find(x=>x.id===id), res = c.querySelector(".dm-r");
+        c.querySelector('[data-a=chercher]').addEventListener("click", ()=>{
+          res.innerHTML = '<p class="sub">Recherche…</p>';
+          Profile.adminChercher(d.pseudo).then(rows=>{
+            if(!rows || !rows.length){ res.innerHTML = '<p class="sub">Aucun compte à ce pseudo : essaie une partie du nom dans « Joueurs ».</p>'; return; }
+            res.innerHTML = rows.map(r=>
+              '<div class="dm-cand"><span><b>'+escA(r.badge||"")+' '+escA(r.pseudo||"(sans pseudo)")+'</b><br>'
+              + '<small>niv. '+(r.level||1)+' · '+(r.games||0)+' parties · '+(r.wins||0)+' victoires · '+ilYa(r.updated_at)+'</small></span>'
+              + '<button class="btn" data-pub="'+escA(r.id)+'">Rendre ce compte</button></div>').join("");
+            res.querySelectorAll("[data-pub]").forEach(b=>b.addEventListener("click", ()=>{
+              if(!confirm("Rendre ce compte à l'appareil qui l'a demandé ?\n\nSon code va changer : les autres appareils de ce compte devront coller le nouveau code.")) return;
+              b.disabled = true;
+              Profile.adminDemandeTraiter(id, b.dataset.pub).then(r=>{
+                if(r === "accepte"){ toast("Compte rendu ✓ — il reviendra sur l'appareil du joueur à sa prochaine ouverture", 4200); demandesDraw(); }
+                else { b.disabled = false; toast(r === "meme" ? "C'est déjà le compte de cet appareil." : r === "deja" ? "Demande déjà traitée." : "Échec ("+r+")", 3000); }
+              });
+            }));
+          });
+        });
+        c.querySelector('[data-a=refuser]').addEventListener("click", ()=>{
+          if(!confirm("Refuser cette demande ? Le joueur verra qu'elle n'a pas abouti.")) return;
+          Profile.adminDemandeTraiter(id, null).then(()=>demandesDraw());
+        });
+      });
+    });
+  }
 
   /* ---------- Administration : les joueurs ----------
      Uniquement les données déjà enregistrées pour le jeu (profil

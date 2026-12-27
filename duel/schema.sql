@@ -2951,3 +2951,113 @@ returns table (
    order by p.total desc, p.joined_at asc;
 $$;
 grant execute on function royale_state(text) to anon, authenticated;
+
+-- =====================================================================
+-- v2.14 — Demandes de récupération de compte
+--
+-- Un joueur qui a perdu son code (téléphone changé, données du navigateur
+-- effacées, appli installée qui ne partage pas le stockage du navigateur…)
+-- demande depuis le jeu à récupérer son compte, en donnant son ancien
+-- pseudo et un message libre. L'administrateur retrouve le compte d'après
+-- le pseudo et le rend : le compte reçoit alors un NOUVEAU code (l'ancien
+-- est retiré, comme avec « Changer mon code »), que seul l'appareil qui a
+-- fait la demande reçoit. Le jeu l'applique tout seul, et ce qui a été
+-- joué entre-temps sur cet appareil est fusionné dans le compte retrouvé.
+-- Les demandes traitées sont effacées après 30 jours, celles restées sans
+-- réponse après 90.
+-- =====================================================================
+create table if not exists compte_demandes (
+  id          bigint generated always as identity primary key,
+  demandeur   uuid not null,                 -- code du profil de l'appareil qui demande
+  pseudo      text not null,                 -- pseudo du compte perdu
+  message     text,
+  statut      text not null default 'attente' check (statut in ('attente','accepte','refuse')),
+  nouveau_code uuid,                         -- remis au seul demandeur, puis effacé
+  created_at  timestamptz not null default now(),
+  traite_at   timestamptz
+);
+create index if not exists compte_demandes_demandeur_idx on compte_demandes (demandeur);
+alter table compte_demandes enable row level security;
+revoke all on compte_demandes from anon, authenticated;
+
+create or replace function compte_demander(p_id uuid, p_pseudo text, p_message text)
+returns text language plpgsql security definer as $$
+declare v_pseudo text := btrim(coalesce(p_pseudo, '')); v_msg text := btrim(coalesce(p_message, ''));
+begin
+  delete from compte_demandes
+   where (statut <> 'attente' and traite_at < now() - interval '30 days')
+      or (statut = 'attente' and created_at < now() - interval '90 days');
+  if p_id is null then return 'invalide'; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then return 'code-change'; end if;
+  if char_length(v_pseudo) < 2 or char_length(v_pseudo) > 24 then return 'pseudo'; end if;
+  if char_length(v_msg) > 400 then return 'message'; end if;
+  if (select count(*) from compte_demandes where demandeur = p_id and created_at > now() - interval '24 hours') >= 3 then
+    return 'trop';
+  end if;
+  update compte_demandes set pseudo = v_pseudo, message = nullif(v_msg, ''), created_at = now()
+   where demandeur = p_id and statut = 'attente';
+  if not found then
+    insert into compte_demandes (demandeur, pseudo, message) values (p_id, v_pseudo, nullif(v_msg, ''));
+  end if;
+  return 'ok';
+end $$;
+
+-- Où en est ma demande ? Le nouveau code n'est rendu qu'au demandeur.
+create or replace function compte_demande_etat(p_id uuid)
+returns table (statut text, pseudo text, created_at timestamptz, code uuid)
+language sql security definer stable as $$
+  select d.statut, d.pseudo, d.created_at, case when d.statut = 'accepte' then d.nouveau_code end
+    from compte_demandes d
+   where d.demandeur = p_id
+   order by d.created_at desc
+   limit 1;
+$$;
+
+-- Le compte est récupéré sur l'appareil : on oublie la demande (et le code).
+create or replace function compte_demande_fin(p_id uuid)
+returns void language sql security definer as $$
+  delete from compte_demandes where demandeur = p_id and statut <> 'attente';
+$$;
+
+-- Administration : les demandes en attente, avec ce que l'on sait de
+-- l'appareil qui demande (son profil actuel, souvent tout neuf).
+create or replace function admin_demandes(p_admin uuid)
+returns table (id bigint, pseudo text, message text, created_at timestamptz,
+               appareil_pseudo text, appareil_xp int, appareil_parties int)
+language plpgsql security definer stable as $$
+begin
+  if not is_admin(p_admin) then return; end if;
+  return query
+  select d.id, d.pseudo, d.message, d.created_at, p.pseudo::text, p.xp::int, p.games::int
+    from compte_demandes d
+    left join profiles p on p.id = d.demandeur
+   where d.statut = 'attente'
+   order by d.created_at asc
+   limit 100;
+end $$;
+
+-- Rendre un compte (p_pub = masque du compte retrouvé) ou refuser (p_pub null).
+create or replace function admin_demande_traiter(p_admin uuid, p_demande bigint, p_pub uuid)
+returns text language plpgsql security definer as $$
+declare d compte_demandes; v_cible uuid; v_new uuid;
+begin
+  if not is_admin(p_admin) then return 'interdit'; end if;
+  select * into d from compte_demandes where id = p_demande and statut = 'attente' for update;
+  if d.id is null then return 'deja'; end if;
+  if p_pub is null then
+    update compte_demandes set statut = 'refuse', traite_at = now() where id = d.id;
+    return 'refuse';
+  end if;
+  select id into v_cible from profiles where pub = p_pub;
+  if v_cible is null then return 'introuvable'; end if;
+  if v_cible = d.demandeur then return 'meme'; end if;
+  v_new := compte_nouveau_code(v_cible);     -- l'ancien code ne marche plus nulle part
+  update compte_demandes set statut = 'accepte', nouveau_code = v_new, traite_at = now() where id = d.id;
+  return 'accepte';
+end $$;
+
+grant execute on function compte_demander(uuid,text,text)              to anon, authenticated;
+grant execute on function compte_demande_etat(uuid)                    to anon, authenticated;
+grant execute on function compte_demande_fin(uuid)                     to anon, authenticated;
+grant execute on function admin_demandes(uuid)                         to anon, authenticated;
+grant execute on function admin_demande_traiter(uuid,bigint,uuid)      to anon, authenticated;

@@ -378,10 +378,13 @@
   var state = store.get("motus.profile", null);
   if (!state) state = { id: uuid(), pseudo: "", xp: 0, games: 0, wins: 0, level: 1 };
   if (!state.id) state.id = uuid();
+  // compteurs : un profil ancien n'a pas ceux ajoutés depuis, on les complète
+  // (ce « else » s'était retrouvé accroché à la ligne de l'Elo : un profil
+  // sans eloGames n'était alors jamais complété)
   if (!state.b) state.b = freshCounters();
+  else { var f = freshCounters(); for (var k in f) if (state.b[k] === undefined) state.b[k] = f[k]; }
   if (state.elo == null) state.elo = 1000;          // valeur serveur, relue à chaque synchro
   if (state.eloGames == null) state.eloGames = 0;
-  else { var f = freshCounters(); for (var k in f) if (state.b[k] === undefined) state.b[k] = f[k]; }
   if (!state.badges) state.badges = [];
   if (!state.emblem) state.emblem = "";
   // Duel : les adversaires sont désormais désignés par leur masque, plus par
@@ -829,6 +832,7 @@
       pushRemote();
       syncing = false;
       royBilanSync();
+      suivreDemande();
       refreshOpen();
       if (cb) cb(true);
     }).catch(function () { syncing = false; if (cb) cb(false); });
@@ -862,6 +866,12 @@
 .compte-ok{ color:#3ecf6b; font-size:12px; font-weight:700; }
 .compte-ko{ color:#ffcb2e; font-size:12px; font-weight:700; }
 .compte-note{ font-size:11.5px; color:var(--ink-dim); line-height:1.5; margin:8px 0; }
+.demande-form{ display:flex; flex-direction:column; gap:7px; margin:8px 0; }
+.demande-form[hidden]{ display:none; }
+.demande-form input, .demande-form textarea{ width:100%; box-sizing:border-box; padding:9px 10px; border-radius:10px; border:none;
+  background:var(--cell); color:var(--ink); font:inherit; font-size:14px; box-shadow:inset 0 0 0 1.5px var(--cell-edge); resize:vertical; }
+.demande-etat:empty{ display:none; }
+.demande-etat{ color:var(--ink); }
 #pseudoInput,#restoreCode{ flex:1; height:44px; border:none; border-radius:10px; background:var(--cell); box-shadow:inset 0 0 0 1.5px var(--cell-edge); color:var(--ink); padding:0 12px; font-size:15px; font-weight:600; }
 #pseudoInput:focus,#restoreCode:focus{ outline:none; box-shadow:inset 0 0 0 2px var(--accent); }
 .prof-level{ margin-bottom:14px; }
@@ -1007,6 +1017,16 @@
         <p class="compte-note">Déjà un compte ailleurs ? Colle son code ici pour le récupérer.
           <b>Attention :</b> la progression de cet appareil sera fusionnée avec l'autre.</p>
         <div class="prof-row"><input id="restoreCode" placeholder="Coller un code ou un lien…" autocomplete="off"><button class="btn ghost" id="restoreBtn">Récupérer</button></div>
+        <p class="compte-note">Tu as perdu ton code ? Demande à retrouver ton compte : l'éditeur du jeu le
+          cherche d'après ton ancien pseudo, puis il revient tout seul sur cet appareil.</p>
+        <button class="btn ghost" id="demandeOuvrir" style="width:100%">🆘 J'ai perdu mon compte</button>
+        <div id="demandeForm" class="demande-form" hidden>
+          <input id="demandePseudo" maxlength="24" placeholder="Ton ancien pseudo" autocomplete="off" spellcheck="false">
+          <textarea id="demandeMsg" maxlength="400" rows="3"
+            placeholder="Ce qui aidera à te reconnaître : ton niveau, des badges, depuis quand tu joues, ton chat…"></textarea>
+          <button class="btn" id="demandeEnvoyer" style="width:100%">Envoyer la demande</button>
+        </div>
+        <p class="compte-note demande-etat" id="demandeEtat"></p>
         <button class="btn ghost" id="syncBtn" style="width:100%">Synchroniser maintenant</button>
         <p class="compte-note">Ton code a pu circuler (lien partagé, capture d'écran) ? Remplace-le :
           l'ancien ne marchera plus nulle part. Tes autres appareils te demanderont le nouveau.</p>
@@ -1148,6 +1168,10 @@
       peindreCompte();
     }
 
+    brancherDemande();
+    // ouvrir « Mon compte » : on regarde où en est une demande en cours
+    var boite = el("compteBox");
+    if (boite) boite.addEventListener("toggle", function () { if (boite.open) suivreDemande(true); });
     var boutonNouveau = el("compteNouveau");
     if (boutonNouveau) boutonNouveau.addEventListener("click", function () {
       var m = el("syncMsg");
@@ -1177,19 +1201,104 @@
       if (code === state.id) { el("syncMsg").textContent = "C'est déjà ce compte."; el("restoreCode").value = ""; return; }
       if (!/^[0-9a-f-]{16,}$/i.test(code)) { el("restoreCode").value = ""; el("restoreCode").placeholder = "Code invalide"; return; }
       if (!configured) { el("restoreCode").placeholder = "Base non configurée"; el("restoreCode").value = ""; return; }
-      fetchRemote(code).then(function (rem) {
-        if (rem === "retire") { el("restoreCode").value = ""; el("syncMsg").textContent = "Ce code a été remplacé : utilise le nouveau."; return; }
-        if (!rem) { el("restoreCode").value = ""; el("restoreCode").placeholder = "Code introuvable"; return; }
-        state.id = code.toLowerCase();   // les deux appareils partagent désormais le même profil
-        codeRetire = false;
-        mergeRemote(rem);           // et on garde le meilleur des deux
-        pushRemote();
-        royBilanLu = false; royBilanSync();   // les parties du compte retrouvé
+      basculerVers(code).then(function (r) {
+        if (r === "retire") { el("restoreCode").value = ""; el("syncMsg").textContent = "Ce code a été remplacé : utilise le nouveau."; return; }
+        if (r !== "ok") { el("restoreCode").value = ""; el("restoreCode").placeholder = "Code introuvable"; return; }
         el("restoreCode").value = "";
         el("syncMsg").textContent = "Compte récupéré ✓";
-        try { localStorage.setItem("motus.compteSauve", "1"); } catch (e) {}
-        peindreCompte();
-        fillProfil();
+      });
+    });
+  }
+
+  /* Passer cet appareil sur un autre compte (code collé, ou compte rendu
+     après une demande) : la progression locale est fusionnée dedans. */
+  function basculerVers(code) {
+    return fetchRemote(code).then(function (rem) {
+      if (rem === "retire") return "retire";
+      if (!rem) return "introuvable";
+      state.id = String(code).toLowerCase();   // les deux appareils partagent désormais le même profil
+      codeRetire = false;
+      mergeRemote(rem);           // et on garde le meilleur des deux
+      pushRemote();
+      royBilanLu = false; royBilanSync();   // les parties du compte retrouvé
+      try { localStorage.setItem("motus.compteSauve", "1"); } catch (e) {}
+      peindreCompte();
+      fillProfil();
+      return "ok";
+    });
+  }
+
+  /* ---------- Demande de récupération de compte ----------
+     motus.demande = { at, pseudo } tant qu'une demande est en cours : le jeu
+     ne consulte le serveur que dans ce cas. */
+  function lireDemande() { try { return JSON.parse(localStorage.getItem("motus.demande") || "null"); } catch (e) { return null; } }
+  function ecrireDemande(d) { try { if (d) localStorage.setItem("motus.demande", JSON.stringify(d)); else localStorage.removeItem("motus.demande"); } catch (e) {} }
+  var messageDemande = "";   // la dernière réponse reste affichée jusqu'au rechargement
+  function peindreDemande(texte) {
+    if (texte != null) messageDemande = texte;
+    var e = document.getElementById("demandeEtat"); if (!e) return;
+    var d = lireDemande();
+    e.textContent = texte != null ? texte
+      : d ? "📨 Demande envoyée pour « " + d.pseudo + " » le " + new Date(d.at).toLocaleDateString("fr-FR")
+            + ". Le compte reviendra tout seul ici dès qu'il sera retrouvé." : messageDemande;
+  }
+  var demandeLue = false;
+  function suivreDemande(force) {
+    var d = lireDemande();
+    if (!d || !configured || (demandeLue && !force)) { peindreDemande(); return; }
+    demandeLue = true;
+    var ancien = state.id;
+    rpcP("compte_demande_etat", { p_id: ancien }).then(function (l) {
+      var r = Array.isArray(l) ? l[0] : l;
+      if (!r) { peindreDemande(); return; }
+      if (r.statut === "refuse") {
+        ecrireDemande(null);
+        peindreDemande("Ta demande pour « " + r.pseudo + " » n'a pas abouti : le compte n'a pas été retrouvé. "
+          + "Tu peux réessayer avec plus de détails, ou écrire à gamesbyneur@mailo.com.");
+        rpcP("compte_demande_fin", { p_id: ancien }).catch(function () {});
+        return;
+      }
+      if (r.statut === "accepte" && r.code) {
+        basculerVers(r.code).then(function (res) {
+          if (res !== "ok") { demandeLue = false; return; }   // on retentera
+          ecrireDemande(null);
+          rpcP("compte_demande_fin", { p_id: ancien }).catch(function () {});
+          peindreDemande("✅ Compte « " + (state.pseudo || r.pseudo) + " » retrouvé ! Pense à le sauvegarder avec le bouton 🔗.");
+          bulle('<span class="be">🆘</span><div><b>Compte retrouvé !</b><small>' + echapper(state.pseudo || r.pseudo)
+            + ' est de retour sur cet appareil.</small></div>', 6000);
+        });
+        return;
+      }
+      peindreDemande();
+    }).catch(function () { demandeLue = false; peindreDemande(); });
+  }
+  function brancherDemande() {
+    var ouvrir = el("demandeOuvrir"); if (!ouvrir || ouvrir.dataset.pret) return;
+    ouvrir.dataset.pret = "1";
+    ouvrir.addEventListener("click", function () {
+      var f = el("demandeForm"); f.hidden = !f.hidden;
+      if (!f.hidden) { var d = lireDemande(); el("demandePseudo").value = (d && d.pseudo) || ""; el("demandePseudo").focus(); }
+    });
+    el("demandeEnvoyer").addEventListener("click", function () {
+      var pseudo = (el("demandePseudo").value || "").trim(), msg = (el("demandeMsg").value || "").trim();
+      if (pseudo.length < 2) { peindreDemande("Indique ton ancien pseudo (au moins 2 caractères)."); return; }
+      if (!configured || navigator.onLine === false) { peindreDemande("Il faut être connecté pour envoyer la demande."); return; }
+      el("demandeEnvoyer").disabled = true;
+      pushRemote();   // l'éditeur voit aussi ce que cet appareil a déjà joué
+      rpcP("compte_demander", { p_id: state.id, p_pseudo: pseudo, p_message: msg }).then(function (r) {
+        el("demandeEnvoyer").disabled = false;
+        if (r === "ok") {
+          ecrireDemande({ at: Date.now(), pseudo: pseudo });
+          el("demandeForm").hidden = true; el("demandeMsg").value = "";
+          peindreDemande();
+        } else if (r === "trop") peindreDemande("Trop de demandes aujourd'hui : réessaie demain.");
+        else if (r === "pseudo") peindreDemande("Pseudo invalide (2 à 24 caractères).");
+        else if (r === "code-change") peindreDemande("Le code de cet appareil a changé : colle d'abord le nouveau code ci-dessus.");
+        else peindreDemande("Envoi impossible — réessaie plus tard.");
+      }).catch(function (e) {
+        el("demandeEnvoyer").disabled = false;
+        peindreDemande(absente(e) ? "La base du jeu n'est pas à jour (duel/schema.sql v2.14) : préviens l'éditeur."
+                                  : "Envoi impossible — réessaie plus tard.");
       });
     });
   }
@@ -1275,6 +1384,7 @@
     try { return localStorage.getItem("motus.compteSauve") === "1"; } catch (e) { return false; }
   }
   function peindreCompte() {
+    peindreDemande();
     var et = el("compteEtat"), intro = el("compteIntro");
     if (!et) return;
     var ok = compteSauve();
@@ -2013,6 +2123,18 @@
                            + "&order=updated_at.desc.nullslast&limit=" + (q ? 30 : 25)).then(function (l) { return l || []; });
         });
     },
+    // demandes de récupération de compte en attente
+    adminDemandes: function () {
+      if (!configured) return Promise.resolve([]);
+      return rpcP("admin_demandes", { p_admin: state.id }).then(function (l) { return Array.isArray(l) ? l : []; })
+        .catch(function (e) { return absente(e) ? null : []; });   // null : base pas à jour
+    },
+    // rendre le compte (pub = son masque) ou refuser (pub null)
+    adminDemandeTraiter: function (id, pub) {
+      return rpcP("admin_demande_traiter", { p_admin: state.id, p_demande: id, p_pub: pub || null })
+        .catch(function () { return "erreur"; });
+    },
+    suivreDemande: function () { suivreDemande(true); },
     adminFiche: function (pub) {
       if (!configured || !pub) return Promise.resolve(null);
       var depuis = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
