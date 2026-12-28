@@ -77,6 +77,7 @@ const FICHIERS = {
   boutique:"boutique.test.js",
   xp:   "xp.test.js",
   noel: "noel.test.js",
+  nouvelan: "nouvelan.test.js",
   royale: "royale.test.js",
   securite: "securite.test.js"
 };

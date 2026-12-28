@@ -127,4 +127,22 @@ module.exports = async function ({ groupe, verifie, ok, egal, vide, RACINE }) {
     egal(f.masqueDe(id.toUpperCase()), [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-"));
     ok(/md5\('mes-public:' \|\| p::text\)::uuid/.test(v212), "la base n'utilise plus le même masque");
   });
+
+  verifie("doublons (2.9.0) : fusion réservée à l'administrateur, pseudo pris refusé partout", () => {
+    const v215 = sql.slice(sql.indexOf("-- v2.15 — DOUBLONS")), prof = lire("profiles/profile.js"), idx = lire("index.html");
+    ok(v215.length > 3000 && sql.lastIndexOf("function profil_ecrire(") > sql.indexOf("-- v2.15"), "section v2.15 absente ou écrasée");
+    ["comptes_fusionner\\(uuid,uuid\\)", "pseudo_pris\\(text,uuid\\)"].forEach(f =>
+      ok(new RegExp("revoke execute on function " + f + " from public, anon, authenticated").test(v215), f + " doit rester interne"));
+    ["admin_doublons", "admin_fusionner", "admin_doublon_ignorer"].forEach(f => {
+      const c = v215.slice(v215.indexOf("create or replace function " + f + "("));
+      ok(/^[\s\S]{0,500}?if not is_admin\(p_admin\) then return/.test(c), f + " ne vérifie pas l'administrateur");
+    });
+    const liste = v215.slice(v215.indexOf("function admin_doublons("), v215.indexOf("function admin_fusionner("));
+    ok(!/select t\.k, t\.id/.test(liste) && /t\.pub, t\.pseudo/.test(liste), "la liste ne doit donner que le masque des comptes");
+    ok(/if is_admin\(p_garde\) or is_admin\(p_absorbe\) then return 'admin'/.test(v215), "un compte administrateur ne doit jamais être fusionné");
+    ok(/if pseudo_pris\(v_pseudo, p_id\) then v_pseudo/.test(v215), "la base doit refuser un pseudo pris même si le jeu ne demande pas");
+    ok(!/function \(\) \{ setPseudo\(el\(/.test(prof), "le bouton OK doit passer par changerPseudo");
+    ok(/if \(ok === true\) rpcP\("compte_fusions_fin"/.test(prof), "la fusion ne doit être close qu'une fois enregistrée");
+    ok(/id="adminGoDoublons"/.test(idx) && /base à mettre à jour/.test(idx), "écran Doublons absent");
+  });
 };

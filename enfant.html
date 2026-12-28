@@ -78,7 +78,6 @@
   .gm.on{ background:var(--accent); color:#fff; box-shadow:none; }
 
   .bar{ display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px clamp(12px,4vw,22px) 6px; }
-  .levels{ display:flex; gap:6px; }
   .lv{ height:32px; padding:0 11px; border:none; border-radius:10px; background:var(--cell); color:var(--ink-dim);
     box-shadow:inset 0 0 0 1.5px var(--cell-edge); font-weight:800; font-size:12.5px; cursor:pointer; }
   .lv.on{ background:var(--accent); color:#fff; box-shadow:none; }
@@ -158,7 +157,6 @@
 
   /* --- jeu de mémoire --- */
   #memo{ display:grid; gap:9px; width:100%; max-width:400px; }
-  #memo.m3{ grid-template-columns:repeat(3,1fr); }
   #memo.m4{ grid-template-columns:repeat(4,1fr); }
   #memo.dense{ gap:7px; max-width:340px; }
   #memo.dense .card{ border-radius:12px; font-size:min(8vw,28px); }
@@ -277,7 +275,7 @@
     </div>
   </div>
 
-<script src="./dico/motus-enfant.js?v=2.7.7"></script>
+<script src="./dico/motus-enfant.js?v=2.9.0"></script>
 <script>
 (function(){
   "use strict";

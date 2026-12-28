@@ -190,7 +190,6 @@
   .pick:disabled{ opacity:.4; cursor:default; }
   .pick .fx{ display:block; font-size:11.5px; font-weight:700; color:var(--accent); margin-top:3px; }
   .pick .dd{ display:block; font-size:12px; font-weight:700; color:var(--ink-dim); margin-top:3px; }
-  .loot-t{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; font-weight:800; color:var(--yellow); text-align:center; margin-bottom:6px; }
   .loot-row{ display:flex; align-items:center; justify-content:center; gap:8px; font-size:13.5px; font-weight:700; margin-bottom:4px; }
   .shop-it{ display:flex; align-items:center; gap:10px; padding:10px; margin-bottom:8px; border-radius:12px; background:var(--cell); }
   .shop-it .e{ font-size:22px; } .shop-it .n{ flex:1; font-size:13.5px; font-weight:800; }
@@ -357,8 +356,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="./dico/motus-words.js?v=2.7.7"></script>
-<script src="./dico/motus-rpg.js?v=2.7.7"></script>
+<script src="./dico/motus-words.js?v=2.9.0"></script>
+<script src="./dico/motus-rpg.js?v=2.9.0"></script>
 <script>
 (function(){
   "use strict";
@@ -386,11 +385,13 @@
     var L = ok[Math.floor(Math.random()*ok.length)], p = POOL[L];
     return p[Math.floor(Math.random()*p.length)];
   }
+  // la version du jeu, lue sur les balises <script> (script de bascule)
+  var VERSION_DICO = (document.querySelector('script[src*="motus-rpg.js"]').src.split("?v=")[1]) || "";
   var dicoByLen = {};
   function loadDico(L){
     if(dicoByLen[L] !== undefined) return;
     dicoByLen[L] = null;
-    fetch("./dico/dico-"+String(L).padStart(2,"0")+".txt")
+    fetch("./dico/dico-"+String(L).padStart(2,"0")+".txt?v="+VERSION_DICO)
       .then(function(r){ return r.ok ? r.text() : ""; })
       .then(function(t){ var s=new Set(); t.split("\n").forEach(function(w){ w=w.trim(); if(w) s.add(w); }); dicoByLen[L]=s.size?s:null; })
       .catch(function(){ dicoByLen[L]=null; });
@@ -1225,9 +1226,6 @@
     renderFight(); winFight(); return true;
   }
   function firstEmpty(){ for(var c=0;c<C.len;c++) if(!C.grid[C.row][c]) return c; return C.len; }
-  function firstEmptyFrom(f){ for(var c=f;c<C.len;c++) if(!C.grid[C.row][c]) return c;
-    for(var c2=0;c2<C.len;c2++) if(!C.grid[C.row][c2]) return c2; return -1; }
-
   function chateauViolation(guess){
     var need={};
     for(var g=0; g<C.guesses.length; g++){
@@ -1264,8 +1262,6 @@
     attack(w);
   }
 
-  var MOTS_REPAS = ["PAIN","FROMAGE","GATEAU","POMME","VIANDE","SOUPE","TARTE","MIEL","NOIX",
-    "GRAIN","BLE","FRUIT","LARD","JAMBON","BEURRE","GALETTE","BOUILLIE","REPAS","FESTIN"];
   var MOTS_EAU = ["EAU","PLUIE","RIVIERE","FLEUVE","ONDEE","AVERSE","TORRENT","SOURCE","MARE",
     "ETANG","OCEAN","VAGUE","ORAGE","BRUME","ROSEE","DELUGE","FONTAINE","RUISSEAU"];
   var MOTS_ORDRE = ["HALTE","STOP","REPOS","FINI","ASSEZ","CESSE","ARRET","LIBRE","PAUSE","RELEVE"];

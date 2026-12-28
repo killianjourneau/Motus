@@ -92,6 +92,7 @@
              royParties:0, royVictoires:0, royPodiums:0, royMeilleurTotal:0, royCodes:{}, royBilan:0, royJouees:0,
              gramJours:0, gramParfaits:0, gramSerie:0, gramBestSerie:0, gramBonnes:0, gramDernier:"",
              hwPeur:0, hwPeurWin:0, hwBonbonsTotal:0, hwBonbonsBest:0, hwJours:[],
+             anCadeau:0, fxSpectacles:0, fxMeilleur:0, fxSerie:0, fxTirees:0,
              trCourses:0, trMeilleur:0, trObstacles:0, trCadeaux:0,
              orthoJours:0, orthoParfaits:0, orthoSerie:0, orthoBestSerie:0, orthoBonnes:0, orthoDernier:"",
              hyph:0, night:0, dawn:0, wknd:0, days:[], dayBest:0,
@@ -194,6 +195,11 @@
     {id:"tr3000",  e:"🌠", n:"Flèche des neiges",  d:"Marquer 3 000 points en une course de Traîneau", c:"Saison", t:function(b){return (b.trMeilleur||0)>=3000;}, p:[function(b){return b.trMeilleur||0;},3000]},
     {id:"tr100",   e:"🪓", n:"Bûcheron des neiges",d:"Faire exploser 100 obstacles en Traîneau", c:"Saison", t:function(b){return (b.trObstacles||0)>=100;}, p:[function(b){return b.trObstacles||0;},100]},
     {id:"tr50",    e:"📮", n:"Postier du Père Noël", d:"Ramasser 50 cadeaux en Traîneau", c:"Saison", t:function(b){return (b.trCadeaux||0)>=50;}, p:[function(b){return b.trCadeaux||0;},50]},
+    {id:"anCadeau", e:"🎁", n:"Bonne année !",       d:"Récupérer le cadeau du 1er janvier", c:"Saison", t:function(b){return (b.anCadeau||0)>=1;}},
+    {id:"an1",     e:"🎆", n:"Première mèche",     d:"Tirer un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxSpectacles||0)>=1;}},
+    {id:"an3000",  e:"🌃", n:"La belle bleue",     d:"Marquer 3 000 points en un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxMeilleur||0)>=3000;}, p:[function(b){return b.fxMeilleur||0;},3000]},
+    {id:"an8000",  e:"🌟", n:"Maître artificier",  d:"Marquer 8 000 points en un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxMeilleur||0)>=8000;}, p:[function(b){return b.fxMeilleur||0;},8000]},
+    {id:"anSerie", e:"🧨", n:"Réaction en chaîne", d:"Enchaîner 20 explosions sans faute au feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxSerie||0)>=20;}, p:[function(b){return b.fxSerie||0;},20]},
     {id:"embNoel", e:"🎄", n:"Esprit de Noël",    d:"Ouvrir la case du 20 décembre du calendrier de l'avent", c:"Saison", t:function(b,s){return !!(s.boutique && s.boutique.objets && ("embleme:noel" in s.boutique.objets));}},
     {id:"aube",  e:"🤍", n:"Une aube blanche",    d:"Accueillir Aube, la chatte blanche", c:"Saison", t:function(b,s){return !!(s.boutique && s.boutique.objets && ("aube" in s.boutique.objets));}},
     {id:"hw1",   e:"🎃", n:"Premier frisson",     d:"Jouer un Mot terrifiant (Halloween)",   c:"Saison", t:function(b){return b.hwPeur>=1;}, p:[function(b){return b.hwPeur;},1]},
@@ -591,7 +597,8 @@
           var e = new Error((d && (d.message || d.hint)) || ("http-" + r.status));
           // fonction inconnue de la base : schema.sql v2.12 pas encore exécuté
           e.absente = r.status === 404 || (d && d.code === "PGRST202");
-          if (e.absente) baseAncienne(nom);
+          // (les fonctions de la v2.15 manquent sans gêner le reste)
+          if (e.absente && !/^(pseudo_etat|compte_suivi|compte_fusions_|admin_doublon|admin_fusionner)/.test(nom)) baseAncienne(nom);
           throw e;
         }
         return d;
@@ -604,6 +611,17 @@
   function signalerCodeRetire() {
     if (codeRetire) return;
     codeRetire = true;
+    // compte réuni à un autre par l'administrateur : on passe tout seul au bon
+    rpcP("compte_suivi", { p_id: state.id }).then(function (code) {
+      if (!code) return avertirCodeRetire();
+      return basculerVers(code).then(function (r) {
+        if (r !== "ok") return avertirCodeRetire();
+        bulle('<span class="be">🔗</span><div><b>Tes deux comptes sont réunis !</b><small>Badges, jetons et achats de '
+          + echapper(state.pseudo || "ton compte") + ' sont au même endroit.</small></div>', 7000);
+      });
+    }).catch(avertirCodeRetire);
+  }
+  function avertirCodeRetire() {
     bulle('<div><b>Ton code de compte a changé</b><small>Il a été renouvelé sur un autre appareil. '
       + 'Profil → Mon compte : colle le nouveau code pour retrouver ta progression.</small></div>', 9000);
   }
@@ -647,7 +665,7 @@
                                      jetons: state.jetons || null,
                                      xpJour: state.xpJour || null }
     };
-    rpcP("profil_ecrire", donnees).catch(function (e) {
+    return rpcP("profil_ecrire", donnees).then(function () { return true; }).catch(function (e) {
       if (estRetire(e)) return signalerCodeRetire();
       if (absente(e)) pushAncien({ id: donnees.p_id, pseudo: donnees.p_pseudo, xp: donnees.p_xp, games: donnees.p_games,
                                    wins: donnees.p_wins, level: donnees.p_level, badge: donnees.p_badge,
@@ -821,6 +839,38 @@
     saveLocal();
   }
 
+  /* Un autre compte a été versé dans celui-ci (doublon réuni par
+     l'administrateur) : on ajoute son détail, puis on le signale une fois
+     l'enregistrement confirmé. Une vérification par ouverture du jeu. */
+  var fusionsLues = false;
+  function ajouterFusions() {
+    if (fusionsLues || codeRetire) return;
+    fusionsLues = true;
+    var id = state.id;
+    rpcP("compte_fusions_lire", { p_id: id }).then(function (l) {
+      if (!Array.isArray(l) || !l.length || state.id !== id) return;
+      var elo = state.elo, parties = state.eloGames;      // déjà réglé par la base
+      l.forEach(function (r) { mergeRemote(r); });
+      state.elo = elo; state.eloGames = parties; saveLocal();
+      var envoi = pushRemote();
+      if (envoi) envoi.then(function (ok) { if (ok === true) rpcP("compte_fusions_fin", { p_id: id }).catch(function () {}); });
+      refreshOpen();
+      bulle('<span class="be">🔗</span><div><b>Tes deux comptes sont réunis !</b><small>Badges, jetons et achats de ton autre compte ont rejoint celui-ci.</small></div>', 7000);
+    }).catch(function () { fusionsLues = false; });
+  }
+  /* Pseudo choisi hors ligne, ou refusé par la base : on revient à celui
+     qu'elle connaît, en le disant. */
+  function verifierPseudo(rem) {
+    if (!state.pseudo || (rem && rem.pseudo === state.pseudo)) return;
+    var voulu = state.pseudo;
+    rpcP("pseudo_etat", { p_id: state.id, p_pseudo: voulu }).then(function (r) {
+      if (r !== "pris" || state.pseudo !== voulu) return;
+      state.pseudo = (rem && rem.pseudo) || ""; saveLocal(); pushDebounced(); fillProfil();
+      bulle('<span class="be">✏️</span><div><b>« ' + echapper(voulu) + ' » est déjà pris</b><small>'
+        + (state.pseudo ? "Tu gardes « " + echapper(state.pseudo) + " »." : "Choisis un autre pseudo dans ton profil.") + '</small></div>', 7000);
+    }).catch(function () {});
+  }
+
   var syncing = false;
   function syncNow(cb) {
     if (!configured) { if (cb) cb(false); return; }
@@ -828,9 +878,11 @@
     syncing = true;
     fetchRemote(state.id).then(function (rem) {
       if (rem === "retire") { signalerCodeRetire(); syncing = false; if (cb) cb(false); return; }
+      verifierPseudo(rem);
       mergeRemote(rem);
       pushRemote();
       syncing = false;
+      ajouterFusions();
       royBilanSync();
       suivreDemande();
       refreshOpen();
@@ -863,6 +915,8 @@
 .ptab{ flex:1; height:36px; border:none; border-radius:9px; background:var(--cell); color:var(--ink-dim); font-weight:700; font-size:12px; cursor:pointer; box-shadow:inset 0 0 0 1.5px var(--cell-edge); padding:0 2px; }
 .ptab.active{ background:var(--accent); color:#fff; box-shadow:none; }
 .prof-row{ display:flex; gap:8px; margin-bottom:14px; }
+.prof-row > input, .prof-row > code{ flex:1 1 0; min-width:0; }
+.prof-row > .btn{ flex:none; }
 .compte-ok{ color:#3ecf6b; font-size:12px; font-weight:700; }
 .compte-ko{ color:#ffcb2e; font-size:12px; font-weight:700; }
 .compte-note{ font-size:11.5px; color:var(--ink-dim); line-height:1.5; margin:8px 0; }
@@ -871,6 +925,8 @@
 .demande-form input, .demande-form textarea{ width:100%; box-sizing:border-box; padding:9px 10px; border-radius:10px; border:none;
   background:var(--cell); color:var(--ink); font:inherit; font-size:14px; box-shadow:inset 0 0 0 1.5px var(--cell-edge); resize:vertical; }
 .demande-etat:empty{ display:none; }
+.pseudo-msg{ color:var(--ink); }
+.pseudo-lien{ border:none; background:none; padding:4px 0; color:inherit; font:inherit; font-weight:800; text-decoration:underline; cursor:pointer; }
 .demande-etat{ color:var(--ink); }
 #pseudoInput,#restoreCode{ flex:1; height:44px; border:none; border-radius:10px; background:var(--cell); box-shadow:inset 0 0 0 1.5px var(--cell-edge); color:var(--ink); padding:0 12px; font-size:15px; font-weight:600; }
 #pseudoInput:focus,#restoreCode:focus{ outline:none; box-shadow:inset 0 0 0 2px var(--accent); }
@@ -961,9 +1017,10 @@
 .perso-themes{ display:flex; gap:8px; margin-bottom:10px; }
 .perso-th{ flex:1; height:40px; border:none; border-radius:11px; background:var(--cell); color:var(--ink-dim); box-shadow:inset 0 0 0 1.5px var(--cell-edge); font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; }
 .perso-th.on{ background:var(--accent); color:#fff; box-shadow:none; }
-.perso-swatches{ display:grid; grid-template-columns:repeat(7,1fr); gap:8px; }
+.perso-swatches{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; }
 .perso-sw{ display:flex; flex-direction:column; align-items:center; gap:4px; background:none; border:none; cursor:pointer; padding:2px; }
 .perso-dot{ width:30px; height:30px; border-radius:50%; box-shadow:inset 0 0 0 2px rgba(255,255,255,.25); }
+@media (max-width:350px){ .perso-sw{ padding:0; } .perso-dot{ width:24px; height:24px; } }
 .perso-sw.on .perso-dot{ box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 #badgeToast{ position:fixed; left:50%; bottom:24px; transform:translate(-50%,20px); background:var(--ink); color:var(--bg); padding:12px 18px; border-radius:14px; display:flex; align-items:center; gap:10px; opacity:0; pointer-events:none; transition:.25s; z-index:300; box-shadow:0 10px 30px rgba(0,0,0,.45); max-width:88vw; }
 #badgeToast.show{ opacity:1; transform:translate(-50%,0); }
@@ -988,6 +1045,7 @@
         <input id="pseudoInput" placeholder="Ton pseudo" maxlength="16" autocomplete="off" autocapitalize="words" spellcheck="false">
         <button class="btn" id="savePseudo">OK</button>
       </div>
+      <p class="compte-note pseudo-msg" id="pseudoMsg" role="alert" hidden></p>
       <div class="pronom-line"><span>Les autres joueurs parlent de toi en disant</span>
         <div class="pronom-choix"><button data-pr="il">il</button><button data-pr="elle">elle</button></div>
       </div>
@@ -1027,7 +1085,7 @@
           <button class="btn" id="demandeEnvoyer" style="width:100%">Envoyer la demande</button>
         </div>
         <p class="compte-note demande-etat" id="demandeEtat"></p>
-        <button class="btn ghost" id="syncBtn" style="width:100%">Synchroniser maintenant</button>
+        <button class="btn ghost" id="syncBtn" style="width:100%;margin-top:8px">Synchroniser maintenant</button>
         <p class="compte-note">Ton code a pu circuler (lien partagé, capture d'écran) ? Remplace-le :
           l'ancien ne marchera plus nulle part. Tes autres appareils te demanderont le nouveau.</p>
         <button class="btn ghost" id="compteNouveau" style="width:100%">🔄 Changer mon code</button>
@@ -1059,6 +1117,7 @@
         <button class="rk-tab" data-td="ortho">🔤 Ortho.</button>
         <button class="rk-tab hw-tab" data-td="peur" style="display:none">🎃 Peur</button>
         <button class="rk-tab hw-tab" data-td="bonbons" style="display:none">🍬 Bonbons</button>
+        <button class="rk-tab an-tab" data-td="feux" style="display:none">🎆 Feux</button>
       </div>
       <button class="btn ghost refresh-btn" id="btnRefreshToday">↻ Actualiser</button>
       <div id="todayStats"></div>
@@ -1109,8 +1168,8 @@
         saveLocal(); pushDebounced(); majPronom();
       });
     });
-    el("savePseudo").addEventListener("click", function () { setPseudo(el("pseudoInput").value); });
-    el("pseudoInput").addEventListener("keydown", function (e) { if (e.key === "Enter") setPseudo(el("pseudoInput").value); });
+    el("savePseudo").addEventListener("click", function () { changerPseudo(el("pseudoInput").value); });
+    el("pseudoInput").addEventListener("keydown", function (e) { if (e.key === "Enter") changerPseudo(el("pseudoInput").value); });
     el("copyCode").addEventListener("click", function () {
       try { navigator.clipboard.writeText(state.id); el("copyCode").textContent = "Copié"; setTimeout(function () { el("copyCode").textContent = "Copier"; }, 1200); } catch (e) {}
     });
@@ -1218,7 +1277,9 @@
       if (!rem) return "introuvable";
       state.id = String(code).toLowerCase();   // les deux appareils partagent désormais le même profil
       codeRetire = false;
+      if (rem.pseudo) state.pseudo = rem.pseudo;   // le compte retrouvé garde son nom
       mergeRemote(rem);           // et on garde le meilleur des deux
+      fusionsLues = false; ajouterFusions();
       pushRemote();
       royBilanLu = false; royBilanSync();   // les parties du compte retrouvé
       try { localStorage.setItem("motus.compteSauve", "1"); } catch (e) {}
@@ -1229,7 +1290,7 @@
   }
 
   /* ---------- Demande de récupération de compte ----------
-     motus.demande = { at, pseudo } tant qu'une demande est en cours : le jeu
+     motus.demande = { at, pseudo, id } tant qu'une demande est en cours : le jeu
      ne consulte le serveur que dans ce cas. */
   function lireDemande() { try { return JSON.parse(localStorage.getItem("motus.demande") || "null"); } catch (e) { return null; } }
   function ecrireDemande(d) { try { if (d) localStorage.setItem("motus.demande", JSON.stringify(d)); else localStorage.removeItem("motus.demande"); } catch (e) {} }
@@ -1247,7 +1308,8 @@
     var d = lireDemande();
     if (!d || !configured || (demandeLue && !force)) { peindreDemande(); return; }
     demandeLue = true;
-    var ancien = state.id;
+    // la demande reste au nom du code qui l'a envoyée, même s'il a changé depuis
+    var ancien = d.id || state.id;
     rpcP("compte_demande_etat", { p_id: ancien }).then(function (l) {
       var r = Array.isArray(l) ? l[0] : l;
       if (!r) { peindreDemande(); return; }
@@ -1288,7 +1350,7 @@
       rpcP("compte_demander", { p_id: state.id, p_pseudo: pseudo, p_message: msg }).then(function (r) {
         el("demandeEnvoyer").disabled = false;
         if (r === "ok") {
-          ecrireDemande({ at: Date.now(), pseudo: pseudo });
+          ecrireDemande({ at: Date.now(), pseudo: pseudo, id: state.id });
           el("demandeForm").hidden = true; el("demandeMsg").value = "";
           peindreDemande();
         } else if (r === "trop") peindreDemande("Trop de demandes aujourd'hui : réessaie demain.");
@@ -1358,6 +1420,8 @@
       var actif = !!(hw && j >= hw.debut && j <= hw.fin);
       Array.prototype.forEach.call(document.querySelectorAll("#todayTabs .hw-tab"),
         function (x) { x.style.display = actif ? "" : "none"; });
+      var an = window.MOTUS_NOUVELAN, tAn = document.querySelector("#todayTabs .an-tab");
+      if (tAn) tAn.style.display = (an && j >= an.debut && j <= an.fin) ? "" : "none";
       loadToday();
     }
   }
@@ -1481,11 +1545,21 @@
     el("badgeDetailOverlay").classList.add("open");
   }
 
+  /* Badge d'un événement terminé (ou pas commencé) : inutile de le proposer
+     comme prochain objectif, il ne peut pas être obtenu. */
+  function horsSaison(bd) {
+    if (bd.c !== "Saison") return false;
+    var j = todayStr(), ev = bd.id.indexOf("hw") === 0 ? window.MOTUS_HALLOWEEN : bd.id.indexOf("an") === 0 ? window.MOTUS_NOUVELAN : window.MOTUS_NOEL;
+    // le cadeau du Nouvel An ne se récupère qu'un seul jour
+    if (bd.id === "anCadeau" && ev && j !== ev.cadeau.jour) return true;
+    return !ev || j < ev.debut || j > ev.fin;
+  }
   function fillNextGoals() {
     var box = el("nextGoals"); if (!box) return;
     var cand = [];
     BADGES.forEach(function (bd) {
       if (badgeUnlocked(bd.id) || bd.h) return;   // ni obtenus, ni cachés
+      if (horsSaison(bd)) return;                 // ni impossibles à obtenir en ce moment
       var pr = badgeProgress(bd);
       if (pr) cand.push({ bd: bd, pr: pr });
     });
@@ -1608,6 +1682,8 @@
     // plus il y a de bonbons, mieux c'est : classement décroissant
     bonbons: { art:"les ", label:"bonbons du jour", barres:"aucune", ordre:"desc", score:true,
                unite:function(n){ return n + " bonbon" + (n>1?"s":""); } },
+    feux: { art:"le ", label:"feu d'artifice du jour", barres:"aucune", ordre:"desc", score:true,
+            unite:function(n){ return n + " point" + (n>1?"s":""); } },
     traineau: { art:"le ", label:"Traîneau du jour", barres:"aucune", ordre:"desc", score:true,
                 unite:function(n){ return n + " point" + (n>1?"s":""); } },
     ortho: { art:"l'",  label:"orthographe du jour", barres:"fautes", unite:function(n){ return n===0 ? "sans faute" : n + " faute" + (n>1?"s":""); } }
@@ -1684,6 +1760,28 @@
     else if (curTab === "badges") fillBadges();
   }
 
+  /* Un pseudo ne peut plus être porté par deux joueurs : la base répond
+     avant qu'on l'enregistre. Hors ligne ou base pas à jour, on l'accepte ;
+     verifierPseudo() tranchera à la prochaine synchronisation. */
+  function changerPseudo(n) {
+    n = String(n || "").trim().slice(0, 16);
+    var msg = el("pseudoMsg"), bt = el("savePseudo");
+    function dire(h) { if (msg) { msg.innerHTML = h || ""; msg.hidden = !h; } }
+    dire("");
+    if (!n || n === state.pseudo || !configured || navigator.onLine === false) { setPseudo(n); return Promise.resolve(true); }
+    if (bt) bt.disabled = true;
+    return rpcP("pseudo_etat", { p_id: state.id, p_pseudo: n }).catch(function () { return "libre"; }).then(function (r) {
+      if (bt) bt.disabled = false;
+      if (r !== "pris") { setPseudo(n); if (msg && el("pseudoInput")) el("pseudoInput").blur(); return true; }
+      dire("« " + escapeHtml(n) + " » est déjà pris, choisis-en un autre.<br>C'est ton ancien compte ? <button type=\"button\" class=\"pseudo-lien\" id=\"pseudoAncien\">Demande à le récupérer</button>");
+      el("pseudoAncien").addEventListener("click", function () {
+        var b = el("compteBox"); if (b) b.open = true;
+        el("demandeForm").hidden = false; el("demandePseudo").value = n;
+        el("demandeForm").scrollIntoView({ block: "center" });
+      });
+      return false;
+    });
+  }
   function setPseudo(n) {
     // première fois qu'un pseudo est choisi : une étape de l'entonnoir des débuts (anonyme)
     if (!state.pseudo && n && window.motusMesure) { try { window.motusMesure("fun:pseudo"); } catch (e) {} }
@@ -1873,6 +1971,29 @@
       b.trObstacles = (b.trObstacles || 0) + (+o.detruits || 0);
       b.trCadeaux = (b.trCadeaux || 0) + (+o.cadeaux || 0);
       saveLocal(); checkBadges(); pushDebounced(); refreshOpen();
+    },
+
+    /* Bonne année : le feu d'artifice du jour, et le cadeau du 1er janvier. */
+    feuxDone: function (o) {
+      joue();
+      o = o || {};
+      var b = state.b;
+      b.fxSpectacles = (b.fxSpectacles || 0) + 1;
+      b.fxMeilleur = Math.max(b.fxMeilleur || 0, +o.score || 0);
+      b.fxSerie = Math.max(b.fxSerie || 0, +o.serie || 0);
+      b.fxTirees = (b.fxTirees || 0) + (+o.tirees || 0);
+      saveLocal(); checkBadges(); pushDebounced(); refreshOpen();
+    },
+    bonneAnnee: function () {
+      state.b.anCadeau = (state.b.anCadeau || 0) + 1;
+      saveLocal(); checkBadges(); pushDebounced(); refreshOpen();
+    },
+    /* Les meilleurs d'un exercice à score, un jour donné (sans identifiant). */
+    topDuJour: function (jeu, jour) {
+      if (!configured || navigator.onLine === false) return Promise.resolve(null);
+      return fetch(API + "/rest/v1/daily_results?game=eq." + encodeURIComponent(jeu) + "&day=eq." + encodeURIComponent(jour) +
+                   "&select=pseudo,tries&order=tries.desc,created_at.asc&limit=20", { headers: headers(), cache: "no-store" })
+        .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
     },
 
     /* Course en entraînement : ne compte NI pour l'XP NI pour la progression
@@ -2133,6 +2254,19 @@
     adminDemandeTraiter: function (id, pub) {
       return rpcP("admin_demande_traiter", { p_admin: state.id, p_demande: id, p_pub: pub || null })
         .catch(function () { return "erreur"; });
+    },
+    /* Doublons de pseudo (v2.15) : la liste, réunir deux comptes, ou noter
+       que ce sont des personnes différentes. */
+    adminDoublons: function () {
+      if (!configured) return Promise.resolve([]);
+      return rpcP("admin_doublons", { p_admin: state.id }).then(function (l) { return Array.isArray(l) ? l : []; })
+        .catch(function (e) { return absente(e) ? null : []; });
+    },
+    adminFusionner: function (garde, absorbe) {
+      return rpcP("admin_fusionner", { p_admin: state.id, p_garde: garde, p_absorbe: absorbe }).catch(function () { return "erreur"; });
+    },
+    adminDoublonIgnorer: function (cle) {
+      return rpcP("admin_doublon_ignorer", { p_admin: state.id, p_cle: cle }).catch(function () { return "erreur"; });
     },
     suivreDemande: function () { suivreDemande(true); },
     adminFiche: function (pub) {

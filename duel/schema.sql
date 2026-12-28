@@ -3061,3 +3061,272 @@ grant execute on function compte_demande_etat(uuid)                    to anon, 
 grant execute on function compte_demande_fin(uuid)                     to anon, authenticated;
 grant execute on function admin_demandes(uuid)                         to anon, authenticated;
 grant execute on function admin_demande_traiter(uuid,bigint,uuid)      to anon, authenticated;
+
+-- =====================================================================
+-- v2.15 — DOUBLONS : fusion proposée à l'administrateur, pseudos uniques
+--
+-- 1. admin_doublons liste les comptes qui portent le même pseudo.
+--    L'administrateur choisit : fusionner (même personne) ou laisser
+--    (deux personnes : la paire n'est plus proposée).
+-- 2. admin_fusionner garde un compte et y verse l'autre. Les tables sont
+--    réunies ici ; le détail du profil (badges, jetons, achats…) est mis de
+--    côté dans compte_fusions et ajouté par le jeu lui-même à sa prochaine
+--    ouverture, avec les mêmes règles que d'habitude (Profile.mergeRemote).
+--    Le code du compte absorbé est retiré ; pendant 90 jours, l'appareil qui
+--    l'utilisait passe tout seul au compte gardé (compte_suivi).
+-- 3. Un pseudo déjà porté est refusé, à l'enregistrement comme au
+--    changement. Les doublons existants gardent le leur.
+-- =====================================================================
+
+-- « Phil », « phil », « PHIL_ » et « Phïl » sont le même pseudo.
+create or replace function pseudo_cle(p text) returns text
+language sql immutable as $$
+  select regexp_replace(translate(lower(coalesce(p, '')),
+    'àâäáãåçéèêëíìîïñóòôöõúùûüýÿÀÂÄÁÃÅÇÉÈÊËÍÌÎÏÑÓÒÔÖÕÚÙÛÜÝ',
+    'aaaaaaceeeeiiiinooooouuuuyyaaaaaaceeeeiiiinooooouuuuy'), '[[:space:]._''-]+', '', 'g')
+$$;
+create index if not exists profiles_pseudo_cle_idx on profiles (pseudo_cle(pseudo));
+
+-- Pris par quelqu'un d'autre ? Un compte jamais joué et abandonné depuis
+-- 30 jours ne bloque pas un pseudo.
+create or replace function pseudo_pris(p_pseudo text, p_id uuid) returns boolean
+language sql security definer stable as $$
+  select pseudo_cle(p_pseudo) <> '' and exists (
+    select 1 from profiles
+     where pseudo_cle(pseudo) = pseudo_cle(p_pseudo) and id is distinct from p_id
+       and (coalesce(games, 0) > 0 or coalesce(xp, 0) > 0 or updated_at > now() - interval '30 days'));
+$$;
+revoke execute on function pseudo_pris(text,uuid) from public, anon, authenticated;
+
+-- Pour le jeu : 'libre' ou 'pris'. Le pseudo que l'on porte déjà reste à soi.
+create or replace function pseudo_etat(p_id uuid, p_pseudo text) returns text
+language sql security definer stable as $$
+  select case when pseudo_cle(p_pseudo) = (select pseudo_cle(pseudo) from profiles where id = p_id) then 'libre'
+              when pseudo_pris(p_pseudo, p_id) then 'pris' else 'libre' end;
+$$;
+
+create or replace function profil_ecrire(
+  p_id uuid, p_pseudo text, p_xp int, p_games int, p_wins int, p_level int,
+  p_badge text, p_data jsonb, p_updated_at timestamptz
+) returns void language plpgsql security definer as $$
+declare v_pseudo text := left(btrim(coalesce(p_pseudo, '')), 24); v_avant text;
+begin
+  if p_id is null then return; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then raise exception 'code-change'; end if;
+  select pseudo into v_avant from profiles where id = p_id;
+  if pseudo_cle(v_pseudo) <> '' and pseudo_cle(v_pseudo) is distinct from pseudo_cle(v_avant) then
+    -- deux joueurs qui prennent le même pseudo au même instant : un seul l'aura
+    perform pg_advisory_xact_lock(hashtext('pseudo:' || pseudo_cle(v_pseudo)));
+    if pseudo_pris(v_pseudo, p_id) then v_pseudo := coalesce(v_avant, ''); end if;
+  end if;
+  insert into profiles (id, pseudo, xp, games, wins, level, badge, data, updated_at)
+  values (p_id, v_pseudo, greatest(0, coalesce(p_xp, 0)), greatest(0, coalesce(p_games, 0)),
+          greatest(0, coalesce(p_wins, 0)), greatest(1, coalesce(p_level, 1)), left(p_badge, 16),
+          p_data, coalesce(p_updated_at, now()))
+  on conflict (id) do update
+    set pseudo = excluded.pseudo, xp = excluded.xp, games = excluded.games, wins = excluded.wins,
+        level = excluded.level, badge = excluded.badge, data = excluded.data, updated_at = excluded.updated_at;
+end $$;
+
+-- ---------- Fusion ----------
+create table if not exists compte_fusions (
+  absorbe  uuid primary key,
+  cible    uuid not null,
+  xp int, games int, wins int, data jsonb,
+  prise    boolean default false,      -- le détail a rejoint le compte gardé
+  suivi    boolean default true,       -- l'ancien appareil peut encore suivre
+  at       timestamptz default now()
+);
+create index if not exists compte_fusions_cible_idx on compte_fusions (cible);
+alter table compte_fusions enable row level security;
+revoke all on compte_fusions from anon, authenticated;
+
+create table if not exists doublons_ignores (cle text primary key, pubs uuid[] not null, at timestamptz default now());
+alter table doublons_ignores enable row level security;
+revoke all on doublons_ignores from anon, authenticated;
+
+-- Changer son code : les fusions suivent le compte, mais plus les anciens
+-- appareils (on change de code justement pour couper l'accès).
+create or replace function compte_nouveau_code(p_id uuid)
+returns uuid language plpgsql security definer as $$
+declare v_new uuid := gen_random_uuid(); v_cols text;
+begin
+  if p_id is null or not exists (select 1 from profiles where id = p_id) then raise exception 'introuvable'; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then raise exception 'code-change'; end if;
+  -- le profil change de code ; si une autre table s'y rattache par une clé
+  -- étrangère (base créée à la main), on passe par une copie
+  begin
+    update profiles set id = v_new where id = p_id;
+  exception when foreign_key_violation then
+    select string_agg(quote_ident(column_name), ', ' order by ordinal_position) into v_cols
+      from information_schema.columns
+     where table_schema = 'public' and table_name = 'profiles'
+       and column_name <> 'id' and is_generated = 'NEVER';
+    execute format('insert into profiles (id, %s) select %L, %s from profiles where id = %L', v_cols, v_new, v_cols, p_id);
+  end;
+  execute format('update daily_results set player_id = %L where player_id::text = %L', v_new, p_id::text);
+  update defenses         set player_id   = v_new where player_id   = p_id;
+  update defense_attacks  set defender_id = v_new where defender_id = p_id;
+  update defense_attacks  set attacker_id = v_new where attacker_id = p_id;
+  update duels            set p1_id = v_new where p1_id = p_id;
+  update duels            set p2_id = v_new where p2_id = p_id;
+  update royale_players   set player_id = v_new where player_id = p_id;
+  update race_records     set player_id = v_new where player_id = p_id;
+  update memo_records     set player_id = v_new where player_id = p_id;
+  update traineau_records set player_id = v_new where player_id = p_id;
+  update app_admins       set player_id = v_new where player_id = p_id;
+  update perso_suggestions set author_id = v_new where author_id = p_id;
+  update compte_fusions   set cible = v_new, suivi = false where cible = p_id;
+  delete from profiles where id = p_id;
+  insert into comptes_retires (id) values (p_id);
+  return v_new;
+end $$;
+
+create or replace function comptes_fusionner(p_garde uuid, p_absorbe uuid)
+returns text language plpgsql security definer as $$
+declare g profiles; a profiles;
+begin
+  if p_garde is null or p_absorbe is null or p_garde = p_absorbe then return 'meme'; end if;
+  select * into g from profiles where id = p_garde for update;
+  select * into a from profiles where id = p_absorbe for update;
+  if g.id is null or a.id is null then return 'introuvable'; end if;
+  -- un compte d'administrateur donnerait ses droits à l'autre appareil
+  if is_admin(p_garde) or is_admin(p_absorbe) then return 'admin'; end if;
+
+  insert into compte_fusions (absorbe, cible, xp, games, wins, data)
+  values (a.id, g.id, a.xp, a.games, a.wins, a.data) on conflict (absorbe) do nothing;
+  update compte_fusions set cible = g.id where cible = a.id;
+
+  update profiles set
+    pseudo = coalesce(nullif(btrim(g.pseudo), ''), a.pseudo),
+    xp = greatest(g.xp, a.xp), games = greatest(g.games, a.games), wins = greatest(g.wins, a.wins),
+    level = greatest(g.level, a.level), updated_at = greatest(g.updated_at, a.updated_at),
+    elo = case when coalesce(a.elo_games, 0) > coalesce(g.elo_games, 0) then a.elo else g.elo end,
+    elo_games = greatest(coalesce(g.elo_games, 0), coalesce(a.elo_games, 0))
+   where id = g.id;
+
+  -- résultats du jour : le compte gardé l'emporte s'il a joué le même jour
+  execute format('delete from daily_results x where x.player_id::text = %L and exists
+                   (select 1 from daily_results y where y.player_id::text = %L and y.game = x.game and y.day = x.day)', a.id::text, g.id::text);
+  execute format('update daily_results set player_id = %L where player_id::text = %L', g.id, a.id::text);
+
+  -- Défense : un seul mot par joueur
+  if exists (select 1 from defenses where player_id = g.id) then
+    delete from defense_attacks where defender_id = a.id;
+    delete from defenses where player_id = a.id;
+  else
+    delete from defense_attacks where defender_id = a.id and attacker_id = g.id;
+    update defenses set player_id = g.id where player_id = a.id;
+    update defense_attacks set defender_id = g.id where defender_id = a.id;
+  end if;
+  delete from defense_attacks x where x.attacker_id = a.id and (x.defender_id = g.id or exists
+    (select 1 from defense_attacks y where y.attacker_id = g.id and y.defender_id = x.defender_id and y.version = x.version));
+  update defense_attacks set attacker_id = g.id where attacker_id = a.id;
+
+  delete from duels where (p1_id = a.id and p2_id = g.id) or (p1_id = g.id and p2_id = a.id);
+  update duels set p1_id = g.id where p1_id = a.id;
+  update duels set p2_id = g.id where p2_id = a.id;
+
+  delete from royale_players x where x.player_id = a.id
+     and exists (select 1 from royale_players y where y.player_id = g.id and y.room_id = x.room_id);
+  update royale_players set player_id = g.id where player_id = a.id;
+
+  update race_records set player_id = g.id where player_id = a.id;
+  -- records : le meilleur des deux (Mémorisation : le plus petit temps)
+  delete from memo_records x using memo_records y where x.player_id in (a.id, g.id) and y.player_id in (a.id, g.id)
+     and x.player_id <> y.player_id and (x.secondes > y.secondes or (x.secondes = y.secondes and x.player_id = a.id));
+  update memo_records set player_id = g.id where player_id = a.id;
+  delete from traineau_records x using traineau_records y where x.player_id in (a.id, g.id) and y.player_id in (a.id, g.id)
+     and x.player_id <> y.player_id and x.saison = y.saison and (x.score < y.score or (x.score = y.score and x.player_id = a.id));
+  update traineau_records set player_id = g.id where player_id = a.id;
+
+  update perso_suggestions set author_id = g.id where author_id = a.id;
+  delete from compte_demandes where demandeur = a.id;
+  delete from profiles where id = a.id;
+  insert into comptes_retires (id) values (a.id) on conflict do nothing;
+  return 'ok';
+end $$;
+revoke execute on function comptes_fusionner(uuid,uuid) from public, anon, authenticated;
+
+-- L'appareil d'un compte absorbé : quel est le compte gardé ? (il faut
+-- connaître l'ancien code, que seul cet appareil possède)
+create or replace function compte_suivi(p_id uuid) returns uuid
+language sql security definer stable as $$
+  select f.cible from compte_fusions f join profiles p on p.id = f.cible
+   where f.absorbe = p_id and f.suivi and f.at > now() - interval '90 days';
+$$;
+
+-- Le compte gardé : ce qui reste à y ajouter, puis « c'est fait ».
+create or replace function compte_fusions_lire(p_id uuid)
+returns table (n bigint, xp int, games int, wins int, data jsonb)
+language sql security definer stable as $$
+  select extract(epoch from f.at)::bigint, f.xp, f.games, f.wins, f.data
+    from compte_fusions f where f.cible = p_id and not f.prise;
+$$;
+create or replace function compte_fusions_fin(p_id uuid) returns void
+language sql security definer as $$
+  update compte_fusions set prise = true, data = null where cible = p_id and not prise;
+$$;
+
+-- Compte rendu après une demande : le profil provisoire de l'appareil,
+-- déjà ajouté par le jeu, ne doit pas rester en double.
+create or replace function compte_demande_fin(p_id uuid)
+returns void language plpgsql security definer as $$
+declare v_code uuid;
+begin
+  select nouveau_code into v_code from compte_demandes
+   where demandeur = p_id and statut = 'accepte' order by created_at desc limit 1;
+  delete from compte_demandes where demandeur = p_id and statut <> 'attente';
+  if v_code is not null and v_code <> p_id then perform comptes_fusionner(v_code, p_id); end if;
+end $$;
+
+-- ---------- Administration ----------
+create or replace function admin_doublons(p_admin uuid)
+returns table (cle text, pub uuid, pseudo text, level int, xp int, games int, wins int, badge text,
+               updated_at timestamptz, jours jsonb, est_admin boolean)
+language plpgsql security definer stable as $$
+begin
+  if not is_admin(p_admin) then return; end if;
+  return query
+  with t as (select pseudo_cle(p.pseudo) as k, p.* from profiles p where pseudo_cle(p.pseudo) <> ''),
+  gr as (select t.k, max(t.updated_at) as recent, array_agg(t.pub) as pubs from t group by t.k having count(*) > 1)
+  select t.k, t.pub, t.pseudo::text, t.level::int, t.xp::int, t.games::int, t.wins::int, t.badge::text, t.updated_at,
+         case when jsonb_typeof(t.data->'b'->'days') = 'array' then t.data->'b'->'days' else '[]'::jsonb end, is_admin(t.id)
+    from gr join t on t.k = gr.k
+    left join doublons_ignores i on i.cle = gr.k
+   where i.cle is null or not (gr.pubs <@ i.pubs)
+   order by gr.recent desc nulls last, t.k, t.xp desc nulls last, t.updated_at desc nulls last
+   limit 300;
+end $$;
+
+create or replace function admin_fusionner(p_admin uuid, p_garde uuid, p_absorbe uuid)
+returns text language plpgsql security definer as $$
+declare g profiles; a profiles;
+begin
+  if not is_admin(p_admin) then return 'interdit'; end if;
+  select * into g from profiles where pub = p_garde;
+  select * into a from profiles where pub = p_absorbe;
+  if g.id is null or a.id is null then return 'introuvable'; end if;
+  if pseudo_cle(g.pseudo) <> pseudo_cle(a.pseudo) then return 'differents'; end if;
+  return comptes_fusionner(g.id, a.id);
+end $$;
+
+-- « Ce sont des personnes différentes » : plus proposé, sauf nouveau venu.
+create or replace function admin_doublon_ignorer(p_admin uuid, p_cle text)
+returns text language plpgsql security definer as $$
+begin
+  if not is_admin(p_admin) then return 'interdit'; end if;
+  insert into doublons_ignores (cle, pubs)
+  select p_cle, array_agg(pub) from profiles where pseudo_cle(pseudo) = p_cle having count(*) > 0
+  on conflict (cle) do update set pubs = excluded.pubs, at = now();
+  return 'ok';
+end $$;
+
+grant execute on function pseudo_etat(uuid,text)               to anon, authenticated;
+grant execute on function compte_suivi(uuid)                   to anon, authenticated;
+grant execute on function compte_fusions_lire(uuid)            to anon, authenticated;
+grant execute on function compte_fusions_fin(uuid)             to anon, authenticated;
+grant execute on function compte_demande_fin(uuid)             to anon, authenticated;
+grant execute on function admin_doublons(uuid)                 to anon, authenticated;
+grant execute on function admin_fusionner(uuid,uuid,uuid)      to anon, authenticated;
+grant execute on function admin_doublon_ignorer(uuid,text)     to anon, authenticated;

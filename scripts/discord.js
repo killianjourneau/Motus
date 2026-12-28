@@ -55,6 +55,19 @@ function halloween(d) {
   } catch (e) { return []; }
 }
 
+/* Même principe du 1er au 6 janvier ; le cadeau n'est annoncé que son jour. */
+function bonneAnnee(d) {
+  try {
+    const w = {};
+    new Function("window", fs.readFileSync(path.join(RACINE, "dico", "motus-nouvelan.js"), "utf8"))(w);
+    const N = w.MOTUS_NOUVELAN, k = cleDuJour(d);
+    if (!N || k < N.debut || k > N.fin) return [];
+    const l = ["🎆 **Feu d'artifice** — tape les mots, embrase le ciel"];
+    if (k === N.cadeau.jour) l.unshift("🎁 **Bonne année " + N.annee + " !** " + N.cadeau.jetons + " jetons d'indice à récupérer aujourd'hui seulement");
+    return l;
+  } catch (e) { return []; }
+}
+
 function annonceJour() {
   const pool = motsNormaux();
   const maintenant = new Date();
@@ -68,6 +81,7 @@ function annonceJour() {
     "🔤 **Orthographe du jour** — trois mots à bien écrire",
     "🔥 **Défi du jour** — trois mots en quinze minutes",
     ...halloween(maintenant),
+    ...bonneAnnee(maintenant),
     "",
     // balise spoiler Discord : masqué tant qu'on ne clique pas dessus
     "Le mot d'hier était ||" + hier + "|| (clique pour le révéler)",

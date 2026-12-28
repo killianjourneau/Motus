@@ -1,11 +1,13 @@
 /* Mot en Six — service worker */
-const CACHE = "motus-v135";
-const V = "2.7.7";   // doit correspondre au ?v= des <script> de index.html
+const CACHE = "motus-v138";
+const V = "2.9.0";   // doit correspondre au ?v= des <script> de index.html
 const ASSETS = [
   "./",
   "./index.html",
   "./enfant.html",
   "./rpg.html",
+  "./decouvrir.html",
+  "./confidentialite.html",
   "./manifest.json",
   "./icons/icon-512.png",
   "./icons/icon-maskable-192.png",
@@ -25,6 +27,9 @@ const ASSETS = [
   "./dico/motus-noel.js?v=" + V,
   "./noel/avent.js?v=" + V,
   "./noel/traineau.js?v=" + V,
+  "./dico/motus-nouvelan.js?v=" + V,
+  "./nouvelan/feux.js?v=" + V,
+  "./nouvelan/nouvelan.js?v=" + V,
   "./boutique/boutique.js?v=" + V,
   "./boutique/chat.js?v=" + V,
   "./dico/motus-ortho.js?v=" + V,
@@ -41,16 +46,38 @@ const ASSETS = [
   "./dico/motus-expert.js?v=" + V,
   "./dico/motus-enfant.js?v=" + V,
   "./dico/motus-rpg.js?v=" + V,
-  "./dico/dico-06.txt",
-  "./dico/dico-07.txt",
-  "./dico/dico-08.txt"
+  "./dico/dico-06.txt?v=" + V,
+  "./dico/dico-07.txt?v=" + V,
+  "./dico/dico-08.txt?v=" + V
 ];
 
 // Installation : app shell + dicos du mode par défaut
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then((cache) => Promise.all(ASSETS.map((u) =>
+    fetch(u, { cache: "no-cache" }).then((res) => {
+      if (!res.ok) throw new Error(u + " : " + res.status);
+      return sansRedirection(res).then((r) => cache.put(u, r));
+    })
+  ))));
   self.skipWaiting();
 });
+
+/* Cloudflare redirige /index.html vers / et /rpg.html vers /rpg. Un navigateur
+   REFUSE d'ouvrir une page à partir d'une réponse qui a suivi une redirection :
+   gardée telle quelle en cache, elle empêchait tout lancement hors ligne. On
+   n'en conserve que le contenu. */
+function sansRedirection(res) {
+  if (!res.redirected) return Promise.resolve(res);
+  return res.blob().then((b) => new Response(b, { status: res.status, statusText: res.statusText, headers: res.headers }));
+}
+
+/* La page demandée hors ligne : /rpg, /rpg.html, /enfant… ouvrent bien la
+   Quête ou Junior ; toute autre adresse ouvre le jeu. */
+function pageHorsLigne(url) {
+  const nom = (url.pathname.split("/").pop() || "").replace(/\.html$/, "");
+  const page = ["rpg", "enfant", "decouvrir", "confidentialite"].includes(nom) ? nom : "index";
+  return caches.match("./" + page + ".html").then((r) => r || caches.match("./index.html"));
+}
 
 // Activation : purge des anciens caches (dont les réponses d'API qui auraient
 // pu être mises en cache par erreur dans une version précédente)
@@ -75,7 +102,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== location.origin) return;
 
   if (req.mode === "navigate") {
-    event.respondWith(fetch(req).catch(() => caches.match("./index.html")));
+    event.respondWith(fetch(req).catch(() => pageHorsLigne(url)));
     return;
   }
 
