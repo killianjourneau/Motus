@@ -382,8 +382,13 @@
 
   /* ---------- État ---------- */
   var state = store.get("motus.profile", null);
-  if (!state) state = { id: uuid(), pseudo: "", xp: 0, games: 0, wins: 0, level: 1 };
-  if (!state.id) state.id = uuid();
+  /* Le code du compte est aussi gardé à part : si le profil devient illisible
+     (écriture coupée, stockage abîmé), la synchronisation ramène tout au lieu
+     d'ouvrir un compte neuf sans prévenir. */
+  var ID_VALIDE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, idSecours = store.get("motus.compteId", "");
+  if (!ID_VALIDE.test(idSecours)) idSecours = "";
+  if (!state || typeof state !== "object") state = { id: idSecours || uuid(), pseudo: "", xp: 0, games: 0, wins: 0, level: 1 };
+  if (!state.id) state.id = idSecours || uuid();
   // compteurs : un profil ancien n'a pas ceux ajoutés depuis, on les complète
   // (ce « else » s'était retrouvé accroché à la ligne de l'Elo : un profil
   // sans eloGames n'était alors jamais complété)
@@ -400,7 +405,130 @@
     state.b.duelLostToMasque = 1;
   }
   state.level = levelFromXp(state.xp);
-  function saveLocal() { store.set("motus.profile", state); }
+  /* ---------- XP, parties et victoires par appareil ----------
+     state.cumul = { xp|games|wins : { base, dev : { appareil : gagné } } }.
+     Chaque appareil ne fait grandir que sa case. Réunir deux versions, c'est
+     garder le plus grand de chaque case, et le total est leur somme : jouer
+     hors ligne sur deux appareils additionne enfin les gains. Le registre
+     naît à la première synchronisation (creerCumul), pour que deux appareils
+     du même compte partent de la même base. */
+  var CUMULS = ["xp", "games", "wins"];
+  function nb(x) { x = Math.floor(+x); return x > 0 && isFinite(x) ? x : 0; }
+  function monAppareil() {
+    var a = store.get("motus.appareil", "");
+    if (!a) { a = Math.random().toString(36).slice(2, 10); store.set("motus.appareil", a); }
+    return String(a);
+  }
+  function cumulTotal(c, k) {
+    var o = c && c[k]; if (!o) return 0;
+    var t = nb(o.base), d = o.dev || {}; Object.keys(d).forEach(function (x) { t += nb(d[x]); }); return t;
+  }
+  function cumulReunir(a, b) {
+    var r = {};
+    CUMULS.forEach(function (k) {
+      var x = (a && a[k]) || {}, y = (b && b[k]) || {}, o = r[k] = { base: Math.max(nb(x.base), nb(y.base)), dev: {} };
+      [x.dev || {}, y.dev || {}].forEach(function (d) { Object.keys(d).forEach(function (i) { o.dev[i] = Math.max(o.dev[i] || 0, nb(d[i])); }); });
+    });
+    return r;
+  }
+  function cumulValable(c) { return !!(c && typeof c === "object" && c.xp && c.games && c.wins); }
+  // ce qui a été gagné ici depuis la dernière fois va dans la case de cet appareil
+  function reporterGains() {
+    if (!state.cumul) return;
+    CUMULS.forEach(function (k) {
+      var g = nb(state[k]) - cumulTotal(state.cumul, k); if (g <= 0) return;
+      var d = state.cumul[k].dev, a = monAppareil(); d[a] = nb(d[a]) + g;
+    });
+  }
+  function appliquerCumul() { CUMULS.forEach(function (k) { state[k] = cumulTotal(state.cumul, k); }); state.level = levelFromXp(state.xp); }
+  function creerCumul(rem) {
+    state.cumul = {};
+    CUMULS.forEach(function (k) { state.cumul[k] = { base: Math.max(nb(state[k]), nb(rem && rem[k])), dev: {} }; });
+  }
+  // le même compte, vu par la base ou par un autre onglet
+  function fusionCumul(rem) {
+    var rc = rem.data && rem.data.cumul;
+    if (cumulValable(rc)) {
+      if (state.cumul) { reporterGains(); state.cumul = cumulReunir(state.cumul, rc); }
+      else { state.cumul = cumulReunir(rc, null); reporterGains(); }     // premier passage : seul le surplus est ajouté
+    } else if (!state.cumul) creerCumul(rem);
+    else {
+      // écrit par une version plus ancienne du jeu, qui ne tient pas le registre
+      reporterGains();
+      CUMULS.forEach(function (k) { var g = nb(rem[k]) - cumulTotal(state.cumul, k); if (g > 0) state.cumul[k].base += g; });
+    }
+    appliquerCumul();
+  }
+  /* Un AUTRE compte rejoint celui-ci : on garde le plus grand total, sans
+     additionner (l'XP d'un compte recommencé ne se cumule pas). */
+  function verserAutre(autre) {
+    if (!state.cumul) creerCumul();
+    reporterGains();
+    CUMULS.forEach(function (k) { var g = nb(autre[k]) - cumulTotal(state.cumul, k); if (g > 0) state.cumul[k].base += g; });
+    appliquerCumul();
+  }
+
+  /* ---------- Motus Quête ----------
+     Sa page écrit dans le stockage de l'appareil ; le compte l'emporte
+     ailleurs. Créatures et secrets : réunis. Partie en cours : la plus
+     récente, sauf une partie toute neuve jamais voulue (page ouverte pour la
+     première fois sur cet appareil), qui ne remplace rien. */
+  var CLES_QUETE = { partie: "motus.rpg2", vus: "motus.rpg2.seen", secrets: "motus.rpg2.secrets", avance: "motus.rpg2.progress" };
+  function lireQuete() {
+    var q = {}; Object.keys(CLES_QUETE).forEach(function (k) { var v = store.get(CLES_QUETE[k], null); if (v && typeof v === "object") q[k] = v; });
+    if (q.partie && queteVide(q.partie)) delete q.partie;
+    return Object.keys(q).length ? q : null;
+  }
+  function queteVide(p) { return !p || typeof p.lvl !== "number" || (!p.voulue && p.lvl <= 1 && !p.zone && !p.etage && !(p.vaincus || []).length); }
+  function queteAvant(a, b) {       // vrai si b doit remplacer a
+    if (queteVide(b)) return false;
+    if (queteVide(a)) return true;
+    var ta = +a.at || 0, tb = +b.at || 0;
+    if (ta !== tb) return tb > ta;
+    function pas(p) { return (+p.zone || 0) * 10000 + (+p.etage || 0) * 100 + (+p.lvl || 0); }
+    return pas(b) > pas(a);
+  }
+  function fusionQuete(q) {
+    if (!q || typeof q !== "object") return;
+    if (queteAvant(store.get(CLES_QUETE.partie, null), q.partie)) store.set(CLES_QUETE.partie, q.partie);
+    ["vus", "secrets"].forEach(function (k) {
+      if (!Array.isArray(q[k])) return;
+      var l = store.get(CLES_QUETE[k], []); if (!Array.isArray(l)) l = [];
+      var n = l.length; q[k].forEach(function (x) { if (typeof x === "string" && l.indexOf(x) < 0) l.push(x); });
+      if (l.length > n) store.set(CLES_QUETE[k], l);
+    });
+    if (q.avance && typeof q.avance === "object") {
+      var a = store.get(CLES_QUETE.avance, {}) || {}, change = false;
+      Object.keys(q.avance).forEach(function (k) { if ((+q.avance[k] || 0) > (+a[k] || 0)) { a[k] = +q.avance[k]; change = true; } });
+      if (change) store.set(CLES_QUETE.avance, a);
+    }
+  }
+
+  var sansEcrire = false;      // vrai pendant la reprise de ce qu'un autre onglet vient d'écrire
+  function saveLocal() {
+    if (sansEcrire) return;
+    reporterGains();
+    store.set("motus.profile", state);
+    if (idSecours !== state.id) { idSecours = state.id; store.set("motus.compteId", idSecours); }
+  }
+  saveLocal();
+  /* Deux onglets ouverts : chacun gardait sa copie en mémoire, et le dernier à
+     écrire effaçait ce que l'autre venait de gagner. */
+  window.addEventListener("storage", function (e) {
+    if (e.key !== "motus.profile" || !e.newValue) return;
+    var a; try { a = JSON.parse(e.newValue); } catch (x) { return; }
+    if (!a || !a.id) return;
+    sansEcrire = true;
+    try {
+      if (a.id !== state.id) {                // compte changé dans l'autre onglet
+        state.id = a.id; codeRetire = false; state.cumul = a.cumul; CUMULS.forEach(function (k) { state[k] = a[k]; });
+      }
+      if (a.pseudo) state.pseudo = a.pseudo;
+      mergeRemote({ elo: a.elo, elo_games: a.eloGames, xp: a.xp, games: a.games, wins: a.wins, pseudo: a.pseudo, data: a });
+    } catch (x) {}
+    sansEcrire = false;
+    refreshOpen();
+  });
 
   /* Boutique du chat : objets en union (chacun une fois, au prix payé),
      tenue, nom et affichage au choix le plus récent. Même règle que
@@ -598,7 +726,7 @@
           // fonction inconnue de la base : schema.sql v2.12 pas encore exécuté
           e.absente = r.status === 404 || (d && d.code === "PGRST202");
           // (les fonctions de la v2.15 manquent sans gêner le reste)
-          if (e.absente && !/^(pseudo_etat|compte_suivi|compte_fusions_|admin_doublon|admin_fusionner)/.test(nom)) baseAncienne(nom);
+          if (e.absente && !/^(pseudo_etat|compte_suivi|compte_fusion|compte_code_facile|compte_par_code|compte_supprimer|compte_est_supprime|admin_doublon|admin_fusion)/.test(nom)) baseAncienne(nom);
           throw e;
         }
         return d;
@@ -613,13 +741,50 @@
     codeRetire = true;
     // compte réuni à un autre par l'administrateur : on passe tout seul au bon
     rpcP("compte_suivi", { p_id: state.id }).then(function (code) {
-      if (!code) return avertirCodeRetire();
+      if (!code) return rpcP("compte_est_supprime", { p_id: state.id }).then(function (s) { if (s === true) toutEffacer("supprime"); else avertirCodeRetire(); });
+      photoAvantFusion();
       return basculerVers(code).then(function (r) {
         if (r !== "ok") return avertirCodeRetire();
         bulle('<span class="be">🔗</span><div><b>Tes deux comptes sont réunis !</b><small>Badges, jetons et achats de '
           + echapper(state.pseudo || "ton compte") + ' sont au même endroit.</small></div>', 7000);
       });
     }).catch(avertirCodeRetire);
+  }
+  /* Avant de passer sur un autre compte, on garde une photo de celui-ci : si
+     l'administrateur annule la fusion, l'appareil revient tout seul. */
+  var CLE_AVANT = "motus.avantFusion";
+  var CLES_COMPTE = ["motus.profile", "motus.jetons", "motus.boutique", "motus.hintGrants", "motus.hintEarned", "motus.hintSpent",
+                     "motus.rpg2", "motus.rpg2.seen", "motus.rpg2.secrets", "motus.rpg2.progress"];
+  function photoAvantFusion() {
+    try {
+      var p = {}; CLES_COMPTE.forEach(function (k) { var v = localStorage.getItem(k); if (v != null) p[k] = v; });
+      localStorage.setItem(CLE_AVANT, JSON.stringify({ at: Date.now(), id: state.id, cles: p }));
+    } catch (e) {}
+  }
+  var annulationVue = false;
+  function verifierAnnulation() {
+    var a = store.get(CLE_AVANT, null); if (!a || !a.id || annulationVue) return;
+    if (a.id === state.id || Date.now() - a.at > 35 * 86400000) { try { localStorage.removeItem(CLE_AVANT); } catch (e) {} return; }
+    annulationVue = true;
+    rpcP("compte_fusion_annulee", { p_ancien: a.id }).then(function (r) {
+      if (r !== true) return;
+      sansEcrire = true; codeRetire = true;          // plus rien ne doit s'écrire avant le rechargement
+      CLES_COMPTE.forEach(function (k) { localStorage.removeItem(k); });
+      Object.keys(a.cles || {}).forEach(function (k) { localStorage.setItem(k, a.cles[k]); });
+      localStorage.setItem("motus.compteId", JSON.stringify(a.id)); localStorage.removeItem(CLE_AVANT);
+      recharger("separe");
+    }).catch(function () { annulationVue = false; });
+  }
+  function recharger(motif) { try { sessionStorage.setItem("motus.message", motif); } catch (e) {} location.reload(); }
+  function toutEffacer(motif) {
+    sansEcrire = true; codeRetire = true;
+    try { Object.keys(localStorage).forEach(function (k) { if (k.indexOf("motus.") === 0) localStorage.removeItem(k); }); } catch (e) {}
+    recharger(motif);
+  }
+  function messageApresRechargement() {
+    var m = ""; try { m = sessionStorage.getItem("motus.message"); sessionStorage.removeItem("motus.message"); } catch (e) {}
+    if (m === "supprime") bulle('<span class="be">🗑️</span><div><b>Compte supprimé</b><small>Il ne reste rien de lui, ni ici ni en ligne. Tu peux rejouer quand tu veux.</small></div>', 7000);
+    if (m === "separe") bulle('<span class="be">↩️</span><div><b>Ton compte est de retour</b><small>Il avait été réuni à un autre par erreur.</small></div>', 7000);
   }
   function avertirCodeRetire() {
     bulle('<div><b>Ton code de compte a changé</b><small>Il a été renouvelé sur un autre appareil. '
@@ -647,8 +812,13 @@
       .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
   }
 
+  var luPour = "";             // code du compte relu avec succès depuis l'ouverture
   function pushRemote() {
     if (!configured || codeRetire) return;
+    // jamais d'écriture à l'aveugle : tant que le compte n'a pas été relu, on
+    // risquerait de remplacer une progression plus avancée par la nôtre
+    if (luPour !== state.id) { syncNow(); return; }
+    reporterGains();
     state.updated_at = new Date().toISOString();
     var donnees = {
       p_id: state.id, p_pseudo: state.pseudo || "", p_xp: state.xp || 0, p_games: state.games || 0,
@@ -663,6 +833,8 @@
                                      pronomAt: state.pronomAt || 0,
                                      boutique: state.boutique || null,
                                      jetons: state.jetons || null,
+                                     cumul: state.cumul || null,
+                                     quete: lireQuete(),
                                      xpJour: state.xpJour || null }
     };
     return rpcP("profil_ecrire", donnees).then(function () { return true; }).catch(function (e) {
@@ -740,7 +912,7 @@
       .catch(function (e) {
         if (estRetire(e)) return "retire";
         if (absente(e)) return getAncien("profiles?select=*&id=eq." + encodeURIComponent(id)).then(function (a) { return (a && a[0]) || null; });
-        return null;
+        return "erreur";        // réseau ou serveur en panne : ce n'est PAS « compte inexistant »
       });
   }
   /* Lignes d'un classement ; sur une base pas à jour (pas de colonne pub),
@@ -764,15 +936,14 @@
   /* Fusionne le profil distant avec le profil local.
      Règle : on ne perd jamais rien — on garde la plus grande valeur de chaque
      compteur et l'union des jours joués et des badges. */
-  function mergeRemote(rem) {
+  function mergeRemote(rem, autre) {
     if (!rem) return;
     // Elo : calculé et détenu par la base. On le recopie tel quel, sans jamais
     // le fusionner ni le renvoyer — sinon un client pourrait le gonfler.
     state.elo = (rem.elo == null) ? 1000 : rem.elo;
     state.eloGames = rem.elo_games || 0;
-    state.xp = Math.max(state.xp || 0, rem.xp || 0);
-    state.games = Math.max(state.games || 0, rem.games || 0);
-    state.wins = Math.max(state.wins || 0, rem.wins || 0);
+    if (autre) verserAutre(rem); else fusionCumul(rem);
+    fusionQuete(rem.data && rem.data.quete);
     if (!state.pseudo && rem.pseudo) state.pseudo = rem.pseudo;
 
     var d = rem.data || {};
@@ -850,7 +1021,7 @@
     rpcP("compte_fusions_lire", { p_id: id }).then(function (l) {
       if (!Array.isArray(l) || !l.length || state.id !== id) return;
       var elo = state.elo, parties = state.eloGames;      // déjà réglé par la base
-      l.forEach(function (r) { mergeRemote(r); });
+      l.forEach(function (r) { mergeRemote(r, true); });
       state.elo = elo; state.eloGames = parties; saveLocal();
       var envoi = pushRemote();
       if (envoi) envoi.then(function (ok) { if (ok === true) rpcP("compte_fusions_fin", { p_id: id }).catch(function () {}); });
@@ -878,18 +1049,21 @@
     syncing = true;
     fetchRemote(state.id).then(function (rem) {
       if (rem === "retire") { signalerCodeRetire(); syncing = false; if (cb) cb(false); return; }
+      if (rem === "erreur") { syncing = false; if (cb) cb(false); return; }
+      luPour = state.id;
       verifierPseudo(rem);
-      mergeRemote(rem);
+      if (rem) mergeRemote(rem); else if (!state.cumul) { creerCumul(); saveLocal(); }
       pushRemote();
       syncing = false;
       ajouterFusions();
+      verifierAnnulation();
       royBilanSync();
       suivreDemande();
       refreshOpen();
       if (cb) cb(true);
     }).catch(function () { syncing = false; if (cb) cb(false); });
   }
-  function syncInit() { syncNow(); }
+  function syncInit() { syncNow(); setTimeout(messageApresRechargement, 1200); }
 
   /* ---------- Helpers ---------- */
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -996,6 +1170,7 @@
 .prof-sync{ margin-top:14px; font-size:13px; color:var(--ink-dim); }
 .prof-sync summary{ cursor:pointer; font-weight:700; color:var(--ink); margin-bottom:6px; }
 #syncCode{ flex:1; font-size:11px; word-break:break-all; color:var(--ink-dim); background:var(--cell); padding:8px 10px; border-radius:8px; }
+#syncCode.facile{ font-size:14px; font-weight:800; letter-spacing:.4px; color:var(--ink); word-break:normal; overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
 .prof-sync .btn{ width:auto; padding:0 14px; height:40px; margin:0; font-size:13px; flex:none; }
 .pronom-line{ display:flex; align-items:center; justify-content:space-between; gap:10px;
   margin:8px 0 4px; font-size:12.5px; color:var(--ink-dim); font-weight:600; }
@@ -1072,9 +1247,10 @@
           (notes, courriel que tu t'envoies). Il sert à te retrouver sur un autre téléphone
           — ou sur celui-ci si tu effaces les données de ton navigateur.</p>
         <div class="prof-row"><code id="syncCode"></code><button class="btn ghost" id="copyCode">Copier</button></div>
-        <p class="compte-note">Déjà un compte ailleurs ? Colle son code ici pour le récupérer.
+        <p class="compte-note" id="codeNote" hidden>Ce code est facile à noter sur un papier. Garde-le pour toi : il ouvre ton compte.</p>
+        <p class="compte-note">Déjà un compte ailleurs ? Écris son code ici pour le récupérer.
           <b>Attention :</b> la progression de cet appareil sera fusionnée avec l'autre.</p>
-        <div class="prof-row"><input id="restoreCode" placeholder="Coller un code ou un lien…" autocomplete="off"><button class="btn ghost" id="restoreBtn">Récupérer</button></div>
+        <div class="prof-row"><input id="restoreCode" placeholder="Code ou lien…" autocapitalize="characters" spellcheck="false" autocomplete="off"><button class="btn ghost" id="restoreBtn">Récupérer</button></div>
         <p class="compte-note">Tu as perdu ton code ? Demande à retrouver ton compte : l'éditeur du jeu le
           cherche d'après ton ancien pseudo, puis il revient tout seul sur cet appareil.</p>
         <button class="btn ghost" id="demandeOuvrir" style="width:100%">🆘 J'ai perdu mon compte</button>
@@ -1089,6 +1265,8 @@
         <p class="compte-note">Ton code a pu circuler (lien partagé, capture d'écran) ? Remplace-le :
           l'ancien ne marchera plus nulle part. Tes autres appareils te demanderont le nouveau.</p>
         <button class="btn ghost" id="compteNouveau" style="width:100%">🔄 Changer mon code</button>
+        <p class="compte-note">Tu ne veux plus jouer ? Ton compte et tout ce qu'il contient peuvent être effacés pour de bon.</p>
+        <button class="btn ghost" id="compteSupprimer" style="width:100%">🗑️ Supprimer mon compte</button>
         <div id="syncMsg" style="text-align:center;margin-top:6px;font-size:12px"></div>
       </details>
     </div>
@@ -1171,7 +1349,7 @@
     el("savePseudo").addEventListener("click", function () { changerPseudo(el("pseudoInput").value); });
     el("pseudoInput").addEventListener("keydown", function (e) { if (e.key === "Enter") changerPseudo(el("pseudoInput").value); });
     el("copyCode").addEventListener("click", function () {
-      try { navigator.clipboard.writeText(state.id); el("copyCode").textContent = "Copié"; setTimeout(function () { el("copyCode").textContent = "Copier"; }, 1200); } catch (e) {}
+      try { navigator.clipboard.writeText(codeAffiche()); marquerSauve(); el("copyCode").textContent = "Copié"; setTimeout(function () { el("copyCode").textContent = "Copier"; }, 1200); } catch (e) {}
     });
     el("syncBtn").addEventListener("click", function () {
       var m = el("syncMsg");
@@ -1230,7 +1408,7 @@
     brancherDemande();
     // ouvrir « Mon compte » : on regarde où en est une demande en cours
     var boite = el("compteBox");
-    if (boite) boite.addEventListener("toggle", function () { if (boite.open) suivreDemande(true); });
+    if (boite) boite.addEventListener("toggle", function () { if (boite.open) { suivreDemande(true); chargerCodeFacile(); } });
     var boutonNouveau = el("compteNouveau");
     if (boutonNouveau) boutonNouveau.addEventListener("click", function () {
       var m = el("syncMsg");
@@ -1242,9 +1420,9 @@
       setTimeout(function () {
         rpcP("compte_nouveau_code", { p_id: state.id }).then(function (nouveau) {
           if (!nouveau || typeof nouveau !== "string") throw new Error("vide");
-          state.id = nouveau.toLowerCase(); codeRetire = false;
+          state.id = luPour = nouveau.toLowerCase(); codeRetire = false;
           try { localStorage.removeItem("motus.compteSauve"); } catch (e) {}
-          saveLocal(); peindreCompte(); fillProfil();
+          saveLocal(); peindreCompte(); fillProfil(); chargerCodeFacile();
           m.textContent = "Nouveau code en place ✓ — sauvegarde-le avec le bouton 🔗";
         }).catch(function (e) {
           m.textContent = estRetire(e) ? "Ce code avait déjà été remplacé." : "Échec — réessaie plus tard.";
@@ -1252,8 +1430,38 @@
       }, 700);
     });
 
+    el("compteSupprimer").addEventListener("click", function () {
+      var m = el("syncMsg"), nom = state.pseudo || "SUPPRIMER";
+      if (!configured || navigator.onLine === false) { m.textContent = "Il faut être connecté pour supprimer ton compte."; return; }
+      if (!confirm("Supprimer définitivement ton compte ?\n\nNiveau " + levelInfo(state.xp).level + ", " + state.badges.length + " badges, jetons, chat, Quête, résultats et classements : "
+                 + "tout est effacé, en ligne et sur cet appareil. Personne ne pourra le retrouver, même pas l'éditeur.")) return;
+      var t = prompt("Pour confirmer, écris : " + nom);
+      if (t == null) return;
+      if (t.trim().toLowerCase() !== nom.toLowerCase()) { m.textContent = "Ce n'est pas le bon mot : rien n'a été supprimé."; return; }
+      m.textContent = "Suppression…"; clearTimeout(pushTimer); codeRetire = true;      // plus aucun envoi
+      rpcP("compte_supprimer", { p_id: state.id }).then(function (r) {
+        if (r === "ok" || r === "introuvable") return toutEffacer("supprime");
+        codeRetire = false; m.textContent = r === "admin" ? "Un compte administrateur ne peut pas être supprimé d'ici." : "Échec : réessaie plus tard.";
+      }).catch(function () { codeRetire = false; m.textContent = "Échec : réessaie plus tard."; });
+    });
+
     el("restoreBtn").addEventListener("click", function () {
       var brut = (el("restoreCode").value || "").trim();
+      if (ressembleCodeFacile(brut)) {
+        el("syncMsg").textContent = "Recherche…";
+        rpcP("compte_par_code", { p_code: brut }).then(function (id) {
+          if (!id) { el("syncMsg").textContent = "Code introuvable : vérifie l'orthographe des trois mots et les quatre chiffres."; return; }
+          if (id === state.id) { el("syncMsg").textContent = "C'est déjà ce compte."; el("restoreCode").value = ""; return; }
+          return basculerVers(id).then(function (r) {
+            el("syncMsg").textContent = r === "ok" ? "Compte récupéré ✓" : "Connexion impossible : réessaie dans un instant.";
+            if (r === "ok") { el("restoreCode").value = ""; chargerCodeFacile(); }
+          });
+        }).catch(function (e) {
+          el("syncMsg").textContent = /trop-essais/.test(String(e && e.message)) ? "Trop d'essais en ce moment : réessaie dans une heure, ou utilise ton lien."
+            : "Connexion impossible : réessaie dans un instant.";
+        });
+        return;
+      }
       // on accepte aussi bien un lien complet qu'un code seul
       var m = brut.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
       var code = m ? m[0] : brut;
@@ -1262,6 +1470,7 @@
       if (!configured) { el("restoreCode").placeholder = "Base non configurée"; el("restoreCode").value = ""; return; }
       basculerVers(code).then(function (r) {
         if (r === "retire") { el("restoreCode").value = ""; el("syncMsg").textContent = "Ce code a été remplacé : utilise le nouveau."; return; }
+        if (r === "erreur") { el("syncMsg").textContent = "Connexion impossible : réessaie dans un instant."; return; }
         if (r !== "ok") { el("restoreCode").value = ""; el("restoreCode").placeholder = "Code introuvable"; return; }
         el("restoreCode").value = "";
         el("syncMsg").textContent = "Compte récupéré ✓";
@@ -1273,11 +1482,16 @@
      après une demande) : la progression locale est fusionnée dedans. */
   function basculerVers(code) {
     return fetchRemote(code).then(function (rem) {
-      if (rem === "retire") return "retire";
+      if (rem === "retire" || rem === "erreur") return rem;
       if (!rem) return "introuvable";
-      state.id = String(code).toLowerCase();   // les deux appareils partagent désormais le même profil
+      state.id = luPour = String(code).toLowerCase();   // les deux appareils partagent désormais le même profil
       codeRetire = false;
       if (rem.pseudo) state.pseudo = rem.pseudo;   // le compte retrouvé garde son nom
+      // le registre d'XP du compte rejoint, où l'on verse ce que cet appareil avait de plus
+      var ici = { xp: state.xp, games: state.games, wins: state.wins }, rc = rem.data && rem.data.cumul;
+      CUMULS.forEach(function (k) { state[k] = nb(rem[k]); });
+      if (cumulValable(rc)) { state.cumul = cumulReunir(rc, null); appliquerCumul(); } else creerCumul(rem);
+      verserAutre(ici);
       mergeRemote(rem);           // et on garde le meilleur des deux
       fusionsLues = false; ajouterFusions();
       pushRemote();
@@ -1292,6 +1506,31 @@
   /* ---------- Demande de récupération de compte ----------
      motus.demande = { at, pseudo, id } tant qu'une demande est en cours : le jeu
      ne consulte le serveur que dans ce cas. */
+  /* ---------- Code facile à noter ----------
+     TIGRE-LUNE-4821-NEIGE à la place de l'identifiant technique. Demandé à la
+     base à la première ouverture de « Mon compte » ; sans réseau, on montre
+     le code technique, qui marche toujours. */
+  var codeFacile = store.get("motus.codeFacile", null);      // { id, code }
+  function codeAffiche() { return codeFacile && codeFacile.id === state.id && codeFacile.code ? codeFacile.code : state.id; }
+  function peindreCode(sc) {
+    var facile = codeAffiche() !== state.id;
+    sc.textContent = codeAffiche(); sc.classList.toggle("facile", facile);
+    var n = el("codeNote"); if (n) n.hidden = !facile;
+  }
+  var codeDemande = "";
+  function chargerCodeFacile() {
+    if (!configured || navigator.onLine === false || codeDemande === state.id) return;
+    var id = codeDemande = state.id;
+    rpcP("compte_code_facile", { p_id: id }).then(function (c) {
+      if (!c || id !== state.id) { codeDemande = ""; return; }
+      codeFacile = { id: id, code: c }; store.set("motus.codeFacile", codeFacile);
+      var sc = el("syncCode"); if (sc) peindreCode(sc);
+    }).catch(function () { codeDemande = ""; });
+  }
+  /* « tigre lune 4821 neige » : trois mots et quatre chiffres, dans n'importe
+     quelle casse, avec ou sans tirets. */
+  function ressembleCodeFacile(t) { return /^[a-zà-ÿ]+[\s._-]*[a-zà-ÿ]+[\s._-]*\d{4}[\s._-]*[a-zà-ÿ]+$/i.test(t); }
+
   function lireDemande() { try { return JSON.parse(localStorage.getItem("motus.demande") || "null"); } catch (e) { return null; } }
   function ecrireDemande(d) { try { if (d) localStorage.setItem("motus.demande", JSON.stringify(d)); else localStorage.removeItem("motus.demande"); } catch (e) {} }
   var messageDemande = "";   // la dernière réponse reste affichée jusqu'au rechargement
@@ -1321,6 +1560,7 @@
         return;
       }
       if (r.statut === "accepte" && r.code) {
+        photoAvantFusion();
         basculerVers(r.code).then(function (res) {
           if (res !== "ok") { demandeLue = false; return; }   // on retentera
           ecrireDemande(null);
@@ -1434,7 +1674,7 @@
     set("pGames", state.games); set("pWins", state.wins); set("pXp", state.xp);
     var pi = el("pseudoInput"); if (pi && document.activeElement !== pi) pi.value = state.pseudo || "";
     majPronom();
-    var sc = el("syncCode"); if (sc) sc.textContent = state.id;
+    var sc = el("syncCode"); if (sc) peindreCode(sc);
     peindreCompte();
     var bd = BADGE_BY_ID[state.emblem];
     set("embEmoji", bd ? bd.e : "🎖️");
@@ -1456,7 +1696,7 @@
     et.className = ok ? "compte-ok" : "compte-ko";
     if (intro) intro.textContent = ok
       ? "Ta progression est récupérable ailleurs. Tu peux regénérer le lien à tout moment."
-      : "Ta progression n'existe que sur cet appareil. Si tu le perds ou que tu effaces les données du navigateur, tout disparaît.";
+      : "Tu n'as pas encore gardé ton lien. Sans lui, si tu perds cet appareil ou effaces les données du navigateur, tu ne pourras plus ouvrir ton compte toi-même.";
   }
 
   /* Invitation à sauvegarder, une fois que le joueur a quelque chose à
@@ -1472,7 +1712,7 @@
       localStorage.setItem("motus.compteRappelAt", String(Date.now()));
     } catch (e) {}
     bulle('<div><b>Pense à sauvegarder ton compte</b><small>' + state.games + ' parties, niveau ' + levelInfo(state.xp).level
-      + ' — tout est encore sur ce seul appareil.</small></div>', 6000);
+      + ' — sans ton lien, impossible de les retrouver ailleurs.</small></div>', 6000);
   }
 
   function badgeUnlocked(id) { return state.badges.indexOf(id) >= 0; }
@@ -2264,6 +2504,13 @@
     },
     adminFusionner: function (garde, absorbe) {
       return rpcP("admin_fusionner", { p_admin: state.id, p_garde: garde, p_absorbe: absorbe }).catch(function () { return "erreur"; });
+    },
+    adminFusions: function () {
+      if (!configured) return Promise.resolve([]);
+      return rpcP("admin_fusions", { p_admin: state.id }).then(function (l) { return Array.isArray(l) ? l : []; }).catch(function () { return []; });
+    },
+    adminFusionAnnuler: function (pub) {
+      return rpcP("admin_fusion_annuler", { p_admin: state.id, p_pub: pub }).catch(function () { return "erreur"; });
     },
     adminDoublonIgnorer: function (cle) {
       return rpcP("admin_doublon_ignorer", { p_admin: state.id, p_cle: cle }).catch(function () { return "erreur"; });

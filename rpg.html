@@ -356,8 +356,8 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="./dico/motus-words.js?v=2.9.0"></script>
-<script src="./dico/motus-rpg.js?v=2.9.0"></script>
+<script src="./dico/motus-words.js?v=2.10.0"></script>
+<script src="./dico/motus-rpg.js?v=2.10.0"></script>
 <script>
 (function(){
   "use strict";
@@ -456,7 +456,9 @@
   function zone(){ return ZONES[Math.min(P.zone, ZONES.length-1)]; }
   function zoneMod(){ var z=zone(); return z && z.mod ? (DATA.zoneMods||{})[z.mod] : null; }
   function finished(){ return P.zone >= ZONES.length; }
-  function save(){ store.set("motus.rpg2", P); }
+  // « at » : la partie la plus récente l'emporte entre deux appareils (la
+  // synchronisation est faite par le jeu principal, profiles/profile.js)
+  function save(){ P.at = Date.now(); store.set("motus.rpg2", P); }
   function load(){
     var s = store.get("motus.rpg2", null);
     if(!s || typeof s.lvl!=="number"){ P=freshPlayer(); genMap(); return; }
@@ -1680,7 +1682,7 @@
     var b=document.createElement("button"); b.className="btn"; b.textContent="Recommencer une aventure";
     b.addEventListener("click", function(){
       askConfirm("Nouvelle aventure ?","Ta progression actuelle sera effacée.", function(){
-        P=freshPlayer(); genMap(); save(); closeOverlays(); showMap(); toast("Bonne route.");
+        P=freshPlayer(); P.voulue=true; genMap(); save(); closeOverlays(); showMap(); toast("Bonne route.");
       });
     });
     $("mapBox").appendChild(b);
@@ -1817,7 +1819,7 @@
   $("btnRestart").addEventListener("click", function(){
     leaveAction(function(){
       askConfirm("Recommencer l'aventure ?", "Niveau, reliques, or, compétences : tout sera perdu. Tu repars de zéro.", function(){
-        P=freshPlayer(); genMap(); save(); showMap(); toast("Bonne route.");
+        P=freshPlayer(); P.voulue=true; genMap(); save(); showMap(); toast("Bonne route.");
       });
     });
   });

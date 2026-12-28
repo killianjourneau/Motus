@@ -3330,3 +3330,482 @@ grant execute on function compte_demande_fin(uuid)             to anon, authenti
 grant execute on function admin_doublons(uuid)                 to anon, authenticated;
 grant execute on function admin_fusionner(uuid,uuid,uuid)      to anon, authenticated;
 grant execute on function admin_doublon_ignorer(uuid,text)     to anon, authenticated;
+
+-- =====================================================================
+-- v2.16 — AUDIT DES COMPTES
+--
+-- 1. discord_annoncer était appelable par n'importe qui avec la clé
+--    publique du jeu : on pouvait écrire ce qu'on voulait sur le serveur
+--    Discord. Les fonctions internes sont maintenant fermées.
+-- 2. Un appareil resté en arrière ne peut plus faire BAISSER l'XP, les
+--    parties ou les victoires d'un compte. Un profil démesuré est refusé.
+-- 3. Dans les classements, le pseudo vient du profil, plus de l'appareil :
+--    on ne peut plus signer un score du nom d'un autre.
+-- 4. Les profils vides (une simple visite) s'effacent après 30 jours.
+-- =====================================================================
+revoke execute on function discord_annoncer(text)   from public, anon, authenticated;
+revoke execute on function discord_partie_duel()    from public, anon, authenticated;
+revoke execute on function discord_partie_royale()  from public, anon, authenticated;
+revoke execute on function duel_gc()                from public, anon, authenticated;
+revoke execute on function is_admin(uuid)           from public, anon, authenticated;
+
+create or replace function profil_ecrire(
+  p_id uuid, p_pseudo text, p_xp int, p_games int, p_wins int, p_level int,
+  p_badge text, p_data jsonb, p_updated_at timestamptz
+) returns void language plpgsql security definer as $$
+declare v_pseudo text := left(btrim(coalesce(p_pseudo, '')), 24); v_avant text;
+begin
+  if p_id is null then return; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then raise exception 'code-change'; end if;
+  -- un vrai profil pèse quelques dizaines de Ko
+  if octet_length(p_data::text) > 1000000 then raise exception 'trop-gros'; end if;
+  select pseudo into v_avant from profiles where id = p_id;
+  if pseudo_cle(v_pseudo) <> '' and pseudo_cle(v_pseudo) is distinct from pseudo_cle(v_avant) then
+    -- deux joueurs qui prennent le même pseudo au même instant : un seul l'aura
+    perform pg_advisory_xact_lock(hashtext('pseudo:' || pseudo_cle(v_pseudo)));
+    if pseudo_pris(v_pseudo, p_id) then v_pseudo := coalesce(v_avant, ''); end if;
+  end if;
+  insert into profiles as p (id, pseudo, xp, games, wins, level, badge, data, updated_at)
+  values (p_id, v_pseudo, greatest(0, coalesce(p_xp, 0)), greatest(0, coalesce(p_games, 0)),
+          greatest(0, coalesce(p_wins, 0)), greatest(1, coalesce(p_level, 1)), left(p_badge, 16),
+          p_data, least(coalesce(p_updated_at, now()), now()))
+  on conflict (id) do update
+    set pseudo = excluded.pseudo, badge = excluded.badge, data = excluded.data, updated_at = excluded.updated_at,
+        level = case when excluded.xp >= coalesce(p.xp, 0) then excluded.level else p.level end,
+        xp = greatest(excluded.xp, p.xp), games = greatest(excluded.games, p.games), wins = greatest(excluded.wins, p.wins);
+  -- de temps en temps, le ménage des visites sans lendemain
+  if random() < 0.005 then perform profils_vides_effacer(); end if;
+end $$;
+
+create or replace function profils_vides_effacer() returns int
+language plpgsql security definer as $$
+declare r record; n int := 0;
+begin
+  for r in select id from profiles
+            where coalesce(games, 0) = 0 and coalesce(xp, 0) = 0 and coalesce(btrim(pseudo), '') = ''
+              and updated_at < now() - interval '30 days'
+              and id not in (select player_id from app_admins)
+              and id not in (select demandeur from compte_demandes)
+              and id not in (select cible from compte_fusions)
+            limit 200
+  loop
+    begin
+      delete from profiles where id = r.id; n := n + 1;
+    exception when foreign_key_violation then null;      -- encore relié à un résultat : on le garde
+    end;
+  end loop;
+  return n;
+end $$;
+revoke execute on function profils_vides_effacer() from public, anon, authenticated;
+
+create or replace function pseudo_du_profil() returns trigger
+language plpgsql security definer as $$
+declare v text;
+begin
+  select coalesce(p.pseudo, '') into v from profiles p where p.id = new.player_id::text::uuid;
+  if found then new.pseudo := v; end if;
+  return new;
+end $$;
+revoke execute on function pseudo_du_profil() from public, anon, authenticated;
+do $$
+declare t text;
+begin
+  foreach t in array array['daily_results','memo_records','traineau_records','race_records','defenses'] loop
+    execute format('drop trigger if exists pseudo_vrai on %I', t);
+    execute format('create trigger pseudo_vrai before insert or update on %I for each row execute function pseudo_du_profil()', t);
+  end loop;
+end $$;
+
+-- =====================================================================
+-- v2.17 — COMPTES : code facile à noter, suppression, XP par appareil,
+--         Quête sauvegardée, plafond d'XP, fusions annulables
+-- =====================================================================
+alter table profiles add column if not exists xp_jour date;
+alter table profiles add column if not exists xp_plafond int;
+alter table comptes_retires add column if not exists supprime boolean default false;
+alter table compte_fusions add column if not exists avant jsonb;   -- de quoi annuler, 30 jours
+
+-- ---------- 1. Code facile à noter : TIGRE-LUNE-4821-NEIGE ----------
+-- 256 × 256 × 256 mots × 10 000 nombres : 170 milliards de codes. Les essais
+-- ratés sont comptés pour tout le jeu : au-delà de 600 par heure, plus aucun
+-- code n'est accepté jusqu'à l'heure suivante. Tomber au hasard sur un compte
+-- prendrait des dizaines d'années.
+create table if not exists codes_faciles (code text primary key, id uuid not null, at timestamptz default now());
+create index if not exists codes_faciles_id_idx on codes_faciles (id);
+alter table codes_faciles enable row level security;
+revoke all on codes_faciles from anon, authenticated;
+create table if not exists codes_rates (heure timestamptz primary key, n int not null default 0);
+alter table codes_rates enable row level security;
+revoke all on codes_rates from anon, authenticated;
+
+create or replace function code_nouveau() returns text language plpgsql volatile as $$
+declare
+  -- toujours 256 mots : un octet tiré au sort en désigne un
+  m text[] := string_to_array('TIGRE LION LOUP OURS RENARD LAPIN CHAT CHIEN CHEVAL PONEY ZEBRE GIRAFE PANDA KOALA SINGE LAMA BISON CERF BICHE HIBOU AIGLE FAUCON COLIBRI PINSON CANARD CYGNE COQ POULE TORTUE LEZARD DAUPHIN REQUIN BALEINE PHOQUE MORSE LOUTRE CASTOR BLAIREAU TAUPE SOURIS HAMSTER ABEILLE FOURMI CIGALE GRILLON PAPILLON CRABE HOMARD LUNE SOLEIL ETOILE COMETE PLANETE NUAGE PLUIE NEIGE ORAGE ECLAIR VENT BRISE BRUME AURORE AUBE MIDI SOIR NUIT HIVER ETE AUTOMNE PRINTEMPS MONTAGNE COLLINE VALLEE PLAINE DESERT FORET JUNGLE RIVIERE FLEUVE OCEAN MER LAC PLAGE FALAISE GROTTE VOLCAN GLACIER CASCADE PRAIRIE JARDIN OASIS LAGON ILE CAP CHENE SAPIN ERABLE SAULE PALMIER OLIVIER CEDRE BAMBOU LIERRE FOUGERE ROSE TULIPE LILAS VIOLETTE LAVANDE MUGUET JASMIN PIVOINE IRIS LOTUS TREFLE CACTUS POMME POIRE CERISE PRUNE PECHE ABRICOT FRAISE MURE CASSIS CITRON ORANGE MELON BANANE MANGUE ANANAS KIWI FIGUE DATTE RAISIN OLIVE TOMATE CAROTTE RADIS NAVET COURGE POIVRON GATEAU TARTE CREPE GAUFRE BISCUIT BRIOCHE PAIN MIEL SUCRE CACAO CARAMEL VANILLE MENTHE CANNELLE BASILIC SAFRAN CUIVRE ARGENT BRONZE ACIER MARBRE GRANIT CRISTAL RUBIS SAPHIR OPALE TOPAZE JADE PERLE AMBRE CORAIL PIANO GUITARE VIOLON HARPE FLUTE TAMBOUR TROMPETTE CLOCHE BATEAU VOILE ANCRE PHARE PORT PONT MOULIN CHATEAU TOUR PALAIS CABANE FERME VILLAGE TRAIN WAGON FUSEE AVION BALLON VELO TRAINEAU LIVRE PLUME CRAYON PINCEAU PAPIER CARTE BOUSSOLE LANTERNE BOUGIE MIROIR HORLOGE CLE COFFRE PANIER VALISE CHAPEAU ECHARPE MANTEAU BOTTE GANT PARAPLUIE ROBOT PIRATE CHEVALIER DRAGON LICORNE LUTIN MAGICIEN BERGER PILOTE JONGLEUR TABLE CHAISE LAMPE TAPIS RIDEAU FENETRE JOUET POUPEE TOUPIE DOMINO PUZZLE BILLE CERCEAU TRICOT BOUTON RUBAN VELOURS COTON LAINE SOIE FROMAGE BEURRE PATATE HARICOT', ' ');
+  b bytea := decode(replace(gen_random_uuid()::text, '-', ''), 'hex');   -- hasard cryptographique
+begin
+  return m[get_byte(b, 0) + 1] || '-' || m[get_byte(b, 1) + 1] || '-'
+      || lpad((((get_byte(b, 2) * 65536 + get_byte(b, 3) * 256 + get_byte(b, 4)) % 10000))::text, 4, '0')
+      || '-' || m[get_byte(b, 5) + 1];
+end $$;
+revoke execute on function code_nouveau() from public, anon, authenticated;
+
+-- Le code facile de son propre compte (créé à la première demande).
+create or replace function compte_code_facile(p_id uuid) returns text
+language plpgsql security definer as $$
+declare v text;
+begin
+  if not exists (select 1 from profiles where id = p_id) then return null; end if;
+  select code into v from codes_faciles where id = p_id order by at limit 1;
+  for i in 1..5 loop
+    exit when v is not null;
+    insert into codes_faciles (code, id) values (code_nouveau(), p_id) on conflict do nothing returning code into v;
+  end loop;
+  return v;
+end $$;
+
+-- « tigre lune 4821 neige », « Tigre-Lune-4821-Neige » : tout passe.
+create or replace function compte_par_code(p_code text) returns uuid
+language plpgsql security definer as $$
+declare v uuid; h timestamptz := date_trunc('hour', now());
+begin
+  if coalesce((select n from codes_rates where heure = h), 0) >= 600 then raise exception 'trop-essais'; end if;
+  select id into v from codes_faciles
+   where replace(code, '-', '') = upper(regexp_replace(pseudo_cle(p_code), '[^a-z0-9]', '', 'g')) limit 1;
+  if v is null then
+    insert into codes_rates (heure, n) values (h, 1) on conflict (heure) do update set n = codes_rates.n + 1;
+    delete from codes_rates where heure < now() - interval '2 days';
+  end if;
+  return v;
+end $$;
+
+-- ---------- 2. XP additionnée par appareil, 3. plafond, Quête ----------
+-- « cumul » = { xp|games|wins : { base, dev : { appareil : total gagné } } }.
+-- Chaque appareil ne fait grandir que sa case : réunir deux versions, c'est
+-- prendre le plus grand de chaque case, et le total est leur somme.
+create or replace function cumul_total(c jsonb, k text) returns int
+language sql immutable as $$
+  select least(2000000000, coalesce(floor((c->k->>'base')::numeric), 0) + coalesce(
+    (select sum(floor(value::numeric)) from jsonb_each_text(case when jsonb_typeof(c->k->'dev') = 'object' then c->k->'dev' else '{}' end)), 0))::int
+$$;
+create or replace function cumul_reunir(a jsonb, b jsonb) returns jsonb
+language sql immutable as $$
+  select case when jsonb_typeof(a) is distinct from 'object' then b when jsonb_typeof(b) is distinct from 'object' then a else (
+    select jsonb_object_agg(k, jsonb_build_object(
+      'base', greatest(coalesce((a->k->>'base')::numeric, 0), coalesce((b->k->>'base')::numeric, 0)),
+      'dev', coalesce((select jsonb_object_agg(x.key, x.v) from (
+          select key, max(value::numeric) as v from (
+            select * from jsonb_each_text(coalesce(a->k->'dev', '{}')) union all select * from jsonb_each_text(coalesce(b->k->'dev', '{}'))) u
+          group by key) x), '{}')))
+    from unnest(array['xp','games','wins']) k) end
+$$;
+
+-- Ce qu'un appareil en retard ne doit pas effacer : les gains des autres
+-- appareils, et une partie de Quête plus récente que la sienne.
+create or replace function profil_data_reunir(avant jsonb, apres jsonb) returns jsonb
+language plpgsql immutable as $$
+declare r jsonb := apres; qa jsonb := avant->'quete'; qb jsonb := apres->'quete'; c jsonb;
+begin
+  if jsonb_typeof(apres) is distinct from 'object' then return apres; end if;
+  c := cumul_reunir(nullif(avant->'cumul', 'null'), nullif(apres->'cumul', 'null'));
+  if c is not null then r := r || jsonb_build_object('cumul', c); end if;
+  if jsonb_typeof(qa) = 'object' then
+    if jsonb_typeof(qb) is distinct from 'object' then r := r || jsonb_build_object('quete', qa);
+    elsif jsonb_typeof(qa->'partie') = 'object'
+      and coalesce((qa->'partie'->>'at')::numeric, 0) > coalesce((qb->'partie'->>'at')::numeric, 0) then
+      r := jsonb_set(r, '{quete,partie}', qa->'partie');
+    end if;
+  end if;
+  return r;
+exception when others then return apres;            -- donnée inattendue : on n'empêche jamais d'enregistrer
+end $$;
+
+-- 50 × n × (n - 1) XP pour le niveau n, comme levelFromXp dans le jeu.
+create or replace function niveau_xp(p_xp int) returns int language sql immutable as $$
+  select greatest(1, floor((1 + sqrt(1 + greatest(0, coalesce(p_xp, 0)) / 12.5::float8)) / 2)::int)
+$$;
+
+create or replace function profil_ecrire(
+  p_id uuid, p_pseudo text, p_xp int, p_games int, p_wins int, p_level int,
+  p_badge text, p_data jsonb, p_updated_at timestamptz
+) returns void language plpgsql security definer as $$
+declare v_pseudo text := left(btrim(coalesce(p_pseudo, '')), 24); p profiles; v_data jsonb := p_data;
+        v_xp int; v_plafond int; v_games int; v_wins int;
+begin
+  if p_id is null then return; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then raise exception 'code-change'; end if;
+  -- un vrai profil pèse quelques dizaines de Ko
+  if octet_length(p_data::text) > 1000000 then raise exception 'trop-gros'; end if;
+  select * into p from profiles where id = p_id for update;
+  if pseudo_cle(v_pseudo) <> '' and pseudo_cle(v_pseudo) is distinct from pseudo_cle(p.pseudo) then
+    -- deux joueurs qui prennent le même pseudo au même instant : un seul l'aura
+    perform pg_advisory_xact_lock(hashtext('pseudo:' || pseudo_cle(v_pseudo)));
+    if pseudo_pris(v_pseudo, p_id) then v_pseudo := coalesce(p.pseudo, ''); end if;
+  end if;
+
+  if p.id is not null then v_data := profil_data_reunir(p.data, p_data); end if;
+  v_xp    := greatest(0, coalesce(p_xp, 0), cumul_total(v_data->'cumul', 'xp'));
+  v_games := greatest(0, coalesce(p_games, 0), cumul_total(v_data->'cumul', 'games'), coalesce(p.games, 0));
+  v_wins  := greatest(0, coalesce(p_wins, 0), cumul_total(v_data->'cumul', 'wins'), coalesce(p.wins, 0));
+  -- Plafond : 5 000 XP par jour écoulé depuis le dernier passage (30 jours au
+  -- plus), 15 000 pour un profil neuf. Un gain légitime plus gros (long séjour
+  -- hors ligne, comptes réunis) n'est pas perdu : le jeu le garde et le
+  -- classement le rattrape de 5 000 par jour.
+  if p.id is null then v_plafond := 15000;
+  elsif p.xp_jour = current_date then v_plafond := coalesce(p.xp_plafond, 0);
+  else v_plafond := coalesce(p.xp, 0) + 5000 * greatest(1, least(30, current_date - coalesce(p.xp_jour, p.updated_at::date, current_date)));
+  end if;
+  v_xp := greatest(coalesce(p.xp, 0), least(v_xp, v_plafond));
+
+  insert into profiles as t (id, pseudo, xp, games, wins, level, badge, data, updated_at, xp_jour, xp_plafond)
+  values (p_id, v_pseudo, v_xp, v_games, v_wins, niveau_xp(v_xp), left(p_badge, 16),
+          v_data, least(coalesce(p_updated_at, now()), now()), current_date, v_plafond)
+  on conflict (id) do update
+    set pseudo = excluded.pseudo, badge = excluded.badge, data = excluded.data, updated_at = excluded.updated_at,
+        xp = greatest(excluded.xp, t.xp), games = excluded.games, wins = excluded.wins, level = excluded.level,
+        xp_jour = excluded.xp_jour, xp_plafond = excluded.xp_plafond;
+  -- de temps en temps, le ménage des visites sans lendemain
+  if random() < 0.005 then perform profils_vides_effacer(); end if;
+end $$;
+
+-- ---------- 4. Fusion annulable ----------
+create or replace function comptes_fusionner(p_garde uuid, p_absorbe uuid)
+returns text language plpgsql security definer as $$
+declare g profiles; a profiles; v jsonb; v_jours jsonb;
+begin
+  if p_garde is null or p_absorbe is null or p_garde = p_absorbe then return 'meme'; end if;
+  select * into g from profiles where id = p_garde for update;
+  select * into a from profiles where id = p_absorbe for update;
+  if g.id is null or a.id is null then return 'introuvable'; end if;
+  -- un compte d'administrateur donnerait ses droits à l'autre appareil
+  if is_admin(p_garde) or is_admin(p_absorbe) then return 'admin'; end if;
+
+  -- photo d'avant : le profil absorbé, et tout ce qui va changer de main
+  execute format('select coalesce(jsonb_agg(jsonb_build_array(x.game::text, x.day::text)), ''[]'') from daily_results x
+                   where x.player_id::text = %L and not exists (select 1 from daily_results y
+                     where y.player_id::text = %L and y.game = x.game and y.day = x.day)', a.id::text, g.id::text) into v_jours;
+  v := jsonb_build_object('profil', to_jsonb(a) - 'pub', 'elo', g.elo, 'elo_games', g.elo_games, 'jours', v_jours,
+    'defense',   (select to_jsonb(d) from defenses d where d.player_id = a.id),
+    'defense_g', exists (select 1 from defenses where player_id = g.id),
+    'def',       (select coalesce(jsonb_agg(id), '[]') from defense_attacks where defender_id = a.id),
+    'att',       (select coalesce(jsonb_agg(id), '[]') from defense_attacks where attacker_id = a.id),
+    'd1',        (select coalesce(jsonb_agg(id), '[]') from duels where p1_id = a.id),
+    'd2',        (select coalesce(jsonb_agg(id), '[]') from duels where p2_id = a.id),
+    'royale',    (select coalesce(jsonb_agg(x.room_id), '[]') from royale_players x where x.player_id = a.id
+                   and not exists (select 1 from royale_players y where y.player_id = g.id and y.room_id = x.room_id)),
+    'course',    (select coalesce(jsonb_agg(theme), '[]') from race_records where player_id = a.id),
+    'memo',      (select to_jsonb(m) from memo_records m where m.player_id = a.id),
+    'memo_g',    (select to_jsonb(m) from memo_records m where m.player_id = g.id),
+    'traineau',  (select coalesce(jsonb_agg(to_jsonb(m)), '[]') from traineau_records m where m.player_id = a.id),
+    'traineau_g',(select coalesce(jsonb_agg(to_jsonb(m)), '[]') from traineau_records m where m.player_id = g.id),
+    'propos',    (select coalesce(jsonb_agg(id), '[]') from perso_suggestions where author_id = a.id),
+    'codes',     (select coalesce(jsonb_agg(code), '[]') from codes_faciles where id = a.id));
+  update compte_fusions set avant = null where avant is not null and at < now() - interval '30 days';
+
+  insert into compte_fusions (absorbe, cible, xp, games, wins, data, avant)
+  values (a.id, g.id, a.xp, a.games, a.wins, a.data, v)
+  on conflict (absorbe) do update set cible = excluded.cible, xp = excluded.xp, games = excluded.games, wins = excluded.wins,
+    data = excluded.data, avant = excluded.avant, prise = false, suivi = true, at = now();
+  update compte_fusions set cible = g.id where cible = a.id;
+
+  update profiles set
+    pseudo = coalesce(nullif(btrim(g.pseudo), ''), a.pseudo),
+    xp = greatest(g.xp, a.xp), games = greatest(g.games, a.games), wins = greatest(g.wins, a.wins),
+    level = niveau_xp(greatest(g.xp, a.xp)), updated_at = greatest(g.updated_at, a.updated_at), xp_jour = null,
+    elo = case when coalesce(a.elo_games, 0) > coalesce(g.elo_games, 0) then a.elo else g.elo end,
+    elo_games = greatest(coalesce(g.elo_games, 0), coalesce(a.elo_games, 0))
+   where id = g.id;
+
+  -- résultats du jour : le compte gardé l'emporte s'il a joué le même jour
+  execute format('delete from daily_results x where x.player_id::text = %L and exists
+                   (select 1 from daily_results y where y.player_id::text = %L and y.game = x.game and y.day = x.day)', a.id::text, g.id::text);
+  execute format('update daily_results set player_id = %L where player_id::text = %L', g.id, a.id::text);
+
+  -- Défense : un seul mot par joueur
+  if exists (select 1 from defenses where player_id = g.id) then
+    delete from defense_attacks where defender_id = a.id;
+    delete from defenses where player_id = a.id;
+  else
+    delete from defense_attacks where defender_id = a.id and attacker_id = g.id;
+    update defenses set player_id = g.id where player_id = a.id;
+    update defense_attacks set defender_id = g.id where defender_id = a.id;
+  end if;
+  delete from defense_attacks x where x.attacker_id = a.id and (x.defender_id = g.id or exists
+    (select 1 from defense_attacks y where y.attacker_id = g.id and y.defender_id = x.defender_id and y.version = x.version));
+  update defense_attacks set attacker_id = g.id where attacker_id = a.id;
+
+  delete from duels where (p1_id = a.id and p2_id = g.id) or (p1_id = g.id and p2_id = a.id);
+  update duels set p1_id = g.id where p1_id = a.id;
+  update duels set p2_id = g.id where p2_id = a.id;
+
+  delete from royale_players x where x.player_id = a.id
+     and exists (select 1 from royale_players y where y.player_id = g.id and y.room_id = x.room_id);
+  update royale_players set player_id = g.id where player_id = a.id;
+
+  update race_records set player_id = g.id where player_id = a.id;
+  -- records : le meilleur des deux (Mémorisation : le plus petit temps)
+  delete from memo_records x using memo_records y where x.player_id in (a.id, g.id) and y.player_id in (a.id, g.id)
+     and x.player_id <> y.player_id and (x.secondes > y.secondes or (x.secondes = y.secondes and x.player_id = a.id));
+  update memo_records set player_id = g.id where player_id = a.id;
+  delete from traineau_records x using traineau_records y where x.player_id in (a.id, g.id) and y.player_id in (a.id, g.id)
+     and x.player_id <> y.player_id and x.saison = y.saison and (x.score < y.score or (x.score = y.score and x.player_id = a.id));
+  update traineau_records set player_id = g.id where player_id = a.id;
+
+  update perso_suggestions set author_id = g.id where author_id = a.id;
+  update codes_faciles set id = g.id where id = a.id;      -- les deux codes notés ouvrent le compte gardé
+  delete from compte_demandes where demandeur = a.id;
+  delete from profiles where id = a.id;
+  insert into comptes_retires (id) values (a.id) on conflict do nothing;
+  return 'ok';
+end $$;
+revoke execute on function comptes_fusionner(uuid,uuid) from public, anon, authenticated;
+
+-- Annuler : le compte absorbé renaît tel qu'il était. Le compte gardé garde
+-- les badges et jetons déjà reçus (rien ne dit d'où vient un badge), mais rend
+-- les résultats, duels et records qui n'étaient pas les siens.
+create or replace function admin_fusion_annuler(p_admin uuid, p_pub uuid)
+returns text language plpgsql security definer as $$
+declare f compte_fusions; v jsonb; a uuid; g uuid; r record;
+begin
+  if not is_admin(p_admin) then return 'interdit'; end if;
+  select * into f from compte_fusions where masque(absorbe) = p_pub for update;
+  if f.absorbe is null then return 'introuvable'; end if;
+  if f.avant is null or f.at < now() - interval '30 days' then return 'trop-tard'; end if;
+  a := f.absorbe; g := f.cible; v := f.avant;
+  if exists (select 1 from profiles where id = a) then return 'deja'; end if;
+  delete from comptes_retires where id = a;
+  insert into profiles (id, pseudo, xp, games, wins, level, badge, data, updated_at, elo, elo_games)
+  select a, p.pseudo, p.xp, p.games, p.wins, p.level, p.badge, p.data, p.updated_at, p.elo, p.elo_games
+    from jsonb_populate_record(null::profiles, v->'profil') p;
+
+  for r in select x->>0 as game, x->>1 as day from jsonb_array_elements(v->'jours') x loop
+    execute format('update daily_results set player_id = %L where player_id::text = %L and game::text = %L and day::text = %L', a, g::text, r.game, r.day);
+  end loop;
+
+  if jsonb_typeof(v->'defense') = 'object' then
+    if not (v->>'defense_g')::boolean then
+      update defenses set player_id = a where player_id = g and created_at = (v->'defense'->>'created_at')::timestamptz;
+    end if;
+    insert into defenses select * from jsonb_populate_record(null::defenses, v->'defense') on conflict do nothing;
+  end if;
+  update defense_attacks set defender_id = a where defender_id = g and v->'def' @> to_jsonb(id);
+  update defense_attacks set attacker_id = a where attacker_id = g and v->'att' @> to_jsonb(id);
+  update duels set p1_id = a where p1_id = g and v->'d1' @> to_jsonb(id);
+  update duels set p2_id = a where p2_id = g and v->'d2' @> to_jsonb(id);
+  update royale_players set player_id = a where player_id = g and v->'royale' @> to_jsonb(room_id);
+  update race_records set player_id = a where player_id = g and v->'course' @> to_jsonb(theme);
+  update perso_suggestions set author_id = a where author_id = g and v->'propos' @> to_jsonb(id);
+  update codes_faciles set id = a where id = g and v->'codes' @> to_jsonb(code);
+
+  -- records : chacun retrouve le sien ; celui battu depuis la fusion reste au compte gardé
+  if jsonb_typeof(v->'memo') = 'object' then
+    delete from memo_records where player_id = g and secondes = (v->'memo'->>'secondes')::int;
+    insert into memo_records select * from jsonb_populate_record(null::memo_records, v->'memo') on conflict do nothing;
+    if jsonb_typeof(v->'memo_g') = 'object' then
+      insert into memo_records select (jsonb_populate_record(null::memo_records, (v->'memo_g') || jsonb_build_object('player_id', g))).* on conflict do nothing;
+    end if;
+  end if;
+  delete from traineau_records t using jsonb_populate_recordset(null::traineau_records, v->'traineau') x
+   where t.player_id = g and t.saison = x.saison and t.score = x.score;
+  insert into traineau_records select * from jsonb_populate_recordset(null::traineau_records, v->'traineau') on conflict do nothing;
+  insert into traineau_records (player_id, saison, pseudo, score, distance, at)
+  select g, x.saison, x.pseudo, x.score, x.distance, x.at from jsonb_populate_recordset(null::traineau_records, v->'traineau_g') x on conflict do nothing;
+
+  update profiles set elo = (v->>'elo')::int, elo_games = coalesce((v->>'elo_games')::int, 0)
+   where id = g and elo_games = (v->'profil'->>'elo_games')::int and elo_games > coalesce((v->>'elo_games')::int, 0);
+  delete from compte_fusions where absorbe = a;
+  return 'ok';
+end $$;
+
+create or replace function admin_fusions(p_admin uuid)
+returns table (pub uuid, pseudo text, xp int, games int, garde_pseudo text, garde_xp int, at timestamptz)
+language plpgsql security definer stable as $$
+begin
+  if not is_admin(p_admin) then return; end if;
+  return query select masque(f.absorbe), f.avant->'profil'->>'pseudo', f.xp, f.games, p.pseudo::text, p.xp::int, f.at
+    from compte_fusions f join profiles p on p.id = f.cible
+   where f.avant is not null and f.at > now() - interval '30 days' order by f.at desc limit 50;
+end $$;
+
+-- L'appareil passé sur un compte gardé garde son ancien code de côté :
+-- si la fusion est annulée, il revient à son compte.
+create or replace function compte_fusion_annulee(p_ancien uuid) returns boolean
+language sql security definer stable as $$
+  select exists (select 1 from profiles where id = p_ancien) and not exists (select 1 from comptes_retires where id = p_ancien);
+$$;
+
+-- ---------- 5. Supprimer son compte ----------
+create or replace function compte_supprimer(p_id uuid) returns text
+language plpgsql security definer as $$
+declare v_code uuid;
+begin
+  if p_id is null or not exists (select 1 from profiles where id = p_id) then return 'introuvable'; end if;
+  if is_admin(p_id) then return 'admin'; end if;
+  execute format('delete from daily_results where player_id::text = %L', p_id::text);
+  delete from defense_attacks where defender_id = p_id;
+  delete from defenses where player_id = p_id;
+  delete from memo_records where player_id = p_id;
+  delete from traineau_records where player_id = p_id;
+  delete from race_records where player_id = p_id;
+  -- ce que d'autres joueurs ont encore sous les yeux reste, mais sans nom
+  v_code := gen_random_uuid();
+  update defense_attacks set attacker_id = v_code, attacker_pseudo = 'Joueur supprimé' where attacker_id = p_id;
+  update duels set p1_id = v_code, p1_pseudo = 'Joueur supprimé', p1_badge = null where p1_id = p_id;
+  update duels set p2_id = v_code, p2_pseudo = 'Joueur supprimé', p2_badge = null where p2_id = p_id;
+  update royale_players set player_id = v_code, pseudo = 'Joueur supprimé', badge = null where player_id = p_id;
+  update perso_suggestions set author_id = null, author_pseudo = null where author_id = p_id;
+  delete from compte_demandes where demandeur = p_id or nouveau_code = p_id;
+  delete from compte_fusions where cible = p_id or absorbe = p_id;
+  delete from codes_faciles where id = p_id;
+  delete from profiles where id = p_id;
+  insert into comptes_retires (id, supprime) values (p_id, true) on conflict (id) do update set supprime = true;
+  return 'ok';
+end $$;
+create or replace function compte_est_supprime(p_id uuid) returns boolean
+language sql security definer stable as $$ select exists (select 1 from comptes_retires where id = p_id and supprime) $$;
+
+-- Changer son code : les codes faciles déjà donnés ne marchent plus non plus.
+create or replace function compte_nouveau_code(p_id uuid)
+returns uuid language plpgsql security definer as $$
+declare v_new uuid := gen_random_uuid(); v_cols text;
+begin
+  if p_id is null or not exists (select 1 from profiles where id = p_id) then raise exception 'introuvable'; end if;
+  if exists (select 1 from comptes_retires where id = p_id) then raise exception 'code-change'; end if;
+  -- le profil change de code ; si une autre table s'y rattache par une clé
+  -- étrangère (base créée à la main), on passe par une copie
+  begin
+    update profiles set id = v_new where id = p_id;
+  exception when foreign_key_violation then
+    select string_agg(quote_ident(column_name), ', ' order by ordinal_position) into v_cols
+      from information_schema.columns
+     where table_schema = 'public' and table_name = 'profiles'
+       and column_name <> 'id' and is_generated = 'NEVER';
+    execute format('insert into profiles (id, %s) select %L, %s from profiles where id = %L', v_cols, v_new, v_cols, p_id);
+  end;
+  execute format('update daily_results set player_id = %L where player_id::text = %L', v_new, p_id::text);
+  update defenses         set player_id   = v_new where player_id   = p_id;
+  update defense_attacks  set defender_id = v_new where defender_id = p_id;
+  update defense_attacks  set attacker_id = v_new where attacker_id = p_id;
+  update duels            set p1_id = v_new where p1_id = p_id;
+  update duels            set p2_id = v_new where p2_id = p_id;
+  update royale_players   set player_id = v_new where player_id = p_id;
+  update race_records     set player_id = v_new where player_id = p_id;
+  update memo_records     set player_id = v_new where player_id = p_id;
+  update traineau_records set player_id = v_new where player_id = p_id;
+  update app_admins       set player_id = v_new where player_id = p_id;
+  update perso_suggestions set author_id = v_new where author_id = p_id;
+  delete from codes_faciles where id = p_id;
+  update compte_fusions   set cible = v_new, suivi = false where cible = p_id;
+  delete from profiles where id = p_id;
+  insert into comptes_retires (id) values (p_id);
+  return v_new;
+end $$;
+
+revoke execute on function profil_data_reunir(jsonb,jsonb) from public, anon, authenticated;
+grant execute on function compte_code_facile(uuid)          to anon, authenticated;
+grant execute on function compte_par_code(text)             to anon, authenticated;
+grant execute on function compte_supprimer(uuid)            to anon, authenticated;
+grant execute on function compte_est_supprime(uuid)         to anon, authenticated;
+grant execute on function compte_fusion_annulee(uuid)       to anon, authenticated;
+grant execute on function admin_fusions(uuid)               to anon, authenticated;
+grant execute on function admin_fusion_annuler(uuid,uuid)   to anon, authenticated;

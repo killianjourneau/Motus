@@ -145,4 +145,51 @@ module.exports = async function ({ groupe, verifie, ok, egal, vide, RACINE }) {
     ok(/if \(ok === true\) rpcP\("compte_fusions_fin"/.test(prof), "la fusion ne doit être close qu'une fois enregistrée");
     ok(/id="adminGoDoublons"/.test(idx) && /base à mettre à jour/.test(idx), "écran Doublons absent");
   });
+
+  verifie("audit des comptes (2.9.1) : pas d'écriture à l'aveugle, fonctions internes fermées", () => {
+    const v216 = sql.slice(sql.indexOf("-- v2.16 — AUDIT DES COMPTES")), prof = lire("profiles/profile.js");
+    ok(v216.length > 2000 && sql.lastIndexOf("function profil_ecrire(") > sql.indexOf("-- v2.16"), "section v2.16 absente ou écrasée");
+    ["discord_annoncer(text)", "discord_partie_duel()", "discord_partie_royale()", "duel_gc()", "is_admin(uuid)"].forEach(f =>
+      ok(v216.replace(/ +/g, " ").includes("revoke execute on function " + f + " from public, anon, authenticated"), f + " encore appelable par tous"));
+    ok(/v_xp := greatest\(coalesce\(p\.xp, 0\), least\(v_xp, v_plafond\)\)/.test(sql.slice(sql.lastIndexOf("function profil_ecrire("))), "l'XP d'un compte pourrait baisser");
+    ok(/if \(luPour !== state\.id\) \{ syncNow\(\); return; \}/.test(prof), "le profil peut partir sans avoir été relu");
+    ok(/return "erreur";/.test(prof) && /rem === "erreur"\) \{ syncing = false/.test(prof), "une panne de lecture passerait pour un compte vide");
+    ok(/addEventListener\("storage"/.test(prof), "deux onglets s'écraseraient");
+    ok(/store\.get\("motus\.compteId"/.test(prof), "le code du compte n'est pas gardé à part");
+  });
+
+  verifie("comptes (2.10.0) : codes faciles, suppression, plafond d'XP, fusion annulable", () => {
+    const v217 = sql.slice(sql.indexOf("-- v2.17 — COMPTES")), prof = lire("profiles/profile.js");
+    const mots = (v217.match(/string_to_array\('([A-Z ]+)', ' '\)/) || [])[1].split(" ");
+    egal(mots.length, 256, "un octet tiré au sort doit toujours désigner un mot");
+    egal(new Set(mots).size, 256, "un mot en double");
+    vide(mots.filter(m => !/^[A-Z]{3,9}$/.test(m)), "mot difficile à noter");
+    ok(/>= 600 then raise exception 'trop-essais'/.test(v217), "les essais de codes doivent être limités");
+    ["code_nouveau\\(\\)", "comptes_fusionner\\(uuid,uuid\\)"].forEach(f => ok(new RegExp("revoke execute on function " + f + " from public, anon, authenticated").test(v217), f + " doit rester interne"));
+    ["admin_fusions", "admin_fusion_annuler"].forEach(f => { const c = v217.slice(v217.indexOf("function " + f + "(")); ok(/^[\s\S]{0,420}?if not is_admin\(p_admin\) then return/.test(c), f + " ne vérifie pas l'administrateur"); });
+    // tout ce qui porte l'identifiant d'un joueur doit être traité à la suppression
+    const suppr = v217.slice(v217.indexOf("function compte_supprimer("), v217.indexOf("function compte_est_supprime("));
+    ["daily_results", "defenses", "defense_attacks", "memo_records", "traineau_records", "race_records", "duels", "royale_players",
+     "perso_suggestions", "compte_demandes", "compte_fusions", "codes_faciles", "profiles"].forEach(t => ok(suppr.includes(t), t + " oublié à la suppression"));
+    ok(/delete from codes_faciles where id = p_id/.test(v217.slice(v217.lastIndexOf("function compte_nouveau_code("))), "changer de code doit couper l'ancien code facile");
+    ok(/id="compteSupprimer"/.test(prof) && /id="supprimer"/.test(lire("confidentialite.html")), "suppression absente du jeu ou de la page de confidentialité");
+  });
+
+  verifie("XP par appareil (2.10.0) : deux appareils s'additionnent, rien n'est compté deux fois", () => {
+    const js = lire("profiles/profile.js"), a = js.indexOf('  var CUMULS = ["xp"'), b = js.indexOf("  /* ---------- Motus Quête ----------");
+    ok(a > 0 && b > a, "bloc introuvable");
+    const appareil = (nom, xp) => new Function("state", "store", "levelFromXp", js.slice(a, b) +
+      "return { state, fusionCumul, verserAutre, reporterGains, creerCumul };")({ xp, games: 0, wins: 0 }, { get: () => nom, set() {} }, () => 1);
+    const vue = (p) => ({ xp: p.state.xp, games: 0, wins: 0, data: { cumul: JSON.parse(JSON.stringify(p.state.cumul)) } });
+    const A = appareil("a", 1000), B = appareil("b", 1000);
+    A.creerCumul(); B.fusionCumul(vue(A));
+    A.state.xp += 200; B.state.xp += 300; A.reporterGains(); B.reporterGains();
+    const va = vue(A), vb = vue(B); A.fusionCumul(vb); B.fusionCumul(va);
+    egal(A.state.xp, 1500); egal(B.state.xp, 1500);
+    for (let i = 0; i < 3; i++) { A.fusionCumul(vue(B)); B.fusionCumul(vue(A)); }
+    egal(A.state.xp, 1500, "une synchronisation répétée ne doit rien ajouter");
+    const C = appareil("c", 1520); C.fusionCumul(vue(A)); egal(C.state.xp, 1520, "appareil sans registre : seul le surplus compte");
+    A.fusionCumul({ xp: 1600, games: 0, wins: 0, data: {} }); egal(A.state.xp, 1600, "écrit par une ancienne version");
+    A.verserAutre({ xp: 700, games: 0, wins: 0 }); egal(A.state.xp, 1600, "un autre compte ne s'additionne pas");
+  });
 };
