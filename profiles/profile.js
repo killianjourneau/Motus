@@ -1517,6 +1517,15 @@
     sc.textContent = codeAffiche(); sc.classList.toggle("facile", facile);
     var n = el("codeNote"); if (n) n.hidden = !facile;
   }
+  // le code à montrer (guide d'installation) : le facile si la base répond, sinon le technique
+  function codeCompte() {
+    if (!configured || codeAffiche() !== state.id) return Promise.resolve(codeAffiche());
+    var id = state.id;
+    return rpcP("compte_code_facile", { p_id: id }).then(function (c) {
+      if (c && id === state.id) { codeFacile = { id: id, code: c }; store.set("motus.codeFacile", codeFacile); }
+      return codeAffiche();
+    }).catch(function () { return codeAffiche(); });
+  }
   var codeDemande = "";
   function chargerCodeFacile() {
     if (!configured || navigator.onLine === false || codeDemande === state.id) return;
@@ -2505,6 +2514,7 @@
     adminFusionner: function (garde, absorbe) {
       return rpcP("admin_fusionner", { p_admin: state.id, p_garde: garde, p_absorbe: absorbe }).catch(function () { return "erreur"; });
     },
+    codeCompte: codeCompte,
     adminFusions: function () {
       if (!configured) return Promise.resolve([]);
       return rpcP("admin_fusions", { p_admin: state.id }).then(function (l) { return Array.isArray(l) ? l : []; }).catch(function () { return []; });

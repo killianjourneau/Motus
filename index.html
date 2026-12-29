@@ -15,13 +15,13 @@
 <meta property="og:title" content="Mot en Six — trouve le mot caché en 6 essais">
 <meta property="og:description" content="Mot du jour, grammaire et orthographe du jour, duels, Battle Royale et mode Junior. Gratuit, sans publicité, jouable hors-ligne.">
 <meta property="og:url" content="https://mot-en-six.gamesbyneur.workers.dev/">
-<meta property="og:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.0">
+<meta property="og:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Mot en Six — trouve le mot caché en 6 essais">
 <meta name="twitter:description" content="Mot du jour, grammaire et orthographe du jour, duels et Battle Royale.">
-<meta name="twitter:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.0">
+<meta name="twitter:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.2">
 <link rel="canonical" href="https://mot-en-six.gamesbyneur.workers.dev/">
 <script type="application/ld+json">
 {
@@ -225,6 +225,19 @@
   /* ---------- Noël (décor : decors/noel.js ; calendrier : noel/avent.js) ---------- */
   .noel-cat{ color:#3ddc84 !important; }
   .noel-item{ box-shadow:inset 0 0 0 1.5px #d7263d !important; }
+  /* ---------- Guide « écran d'accueil » ---------- */
+  #installOverlay{ z-index:120; }
+  .ig-l{ list-style:none; counter-reset:ig; margin:14px 0 0; padding:0; display:flex; flex-direction:column; gap:12px; text-align:left; }
+  .ig-l li{ counter-increment:ig; display:flex; gap:12px; font-size:15px; line-height:1.45; }
+  .ig-l li::before{ content:counter(ig); flex:none; width:28px; height:28px; border-radius:50%; background:var(--red); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; }
+  .ig-l small{ display:block; margin-top:4px; font-size:13px; color:var(--ink-dim); }
+  .ig-part{ width:20px; height:20px; vertical-align:-4px; fill:none; stroke:#4aa3ff; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .ig-icone{ display:block; width:76px; height:76px; border-radius:18px; margin:4px auto 12px; }
+  .ig-pts{ display:inline-block; padding:0 8px; border-radius:10px; background:var(--cell); box-shadow:inset 0 0 0 1.5px var(--cell-edge); letter-spacing:1px; }
+  .ig-avant{ margin-top:12px; padding:12px; border-radius:12px; background:var(--cell); box-shadow:inset 0 0 0 1.5px var(--cell-edge); font-size:14px; line-height:1.45; text-align:left; }
+  .ig-code{ display:flex; align-items:center; gap:8px; margin-top:10px; }
+  .ig-code code{ flex:1; min-width:0; font-size:14px; font-weight:800; overflow-wrap:anywhere; user-select:all; -webkit-user-select:all; }
+  .ig-code .btn{ flex:none; width:auto; height:42px; margin:0; padding:0 14px; font-size:14px; }
   /* ---------- Bonne année (nouvelan/) ---------- */
   .an-cat{ color:#e0a400 !important; }
   .an-item{ box-shadow:inset 0 0 0 1.5px #e0a400 !important; }
@@ -965,6 +978,13 @@
   </div>
 
   <!-- À propos -->
+  <div class="overlay" id="installOverlay">
+    <div class="modal">
+      <button class="close-x" id="installFermer" aria-label="Fermer">&times;</button>
+      <div id="installCorps"></div>
+    </div>
+  </div>
+
   <div class="overlay" id="aboutOverlay">
     <div class="modal">
       <button class="close-x" data-close>&times;</button>
@@ -1315,31 +1335,31 @@
     </div>
   </div>
 
-<script src="./dico/motus-words.js?v=2.10.0"></script>
-<script src="./dico/motus-grammaire.js?v=2.10.0"></script>
-<script src="./dico/motus-halloween.js?v=2.10.0"></script>
-<script src="./dico/motus-noel.js?v=2.10.0"></script>
-<script src="./dico/motus-nouvelan.js?v=2.10.0"></script>
-<script src="./noel/avent.js?v=2.10.0"></script>
-<script src="./noel/traineau.js?v=2.10.0"></script>
-<script src="./nouvelan/feux.js?v=2.10.0"></script>
-<script src="./nouvelan/nouvelan.js?v=2.10.0"></script>
-<script src="./decors/decors.js?v=2.10.0"></script>
-<script src="./dico/motus-ortho.js?v=2.10.0"></script>
-<script src="./dico/motus-prenoms.js?v=2.10.0"></script>
-<script src="./dico/motus-prenoms-info.js?v=2.10.0"></script>
-<script src="./dico/motus-maladies.js?v=2.10.0"></script>
-<script src="./dico/motus-maladies-info.js?v=2.10.0"></script>
-<script src="./dico/motus-villes.js?v=2.10.0"></script>
-<script src="./dico/motus-villes-info.js?v=2.10.0"></script>
-<script src="./dico/motus-persos.js?v=2.10.0"></script>
-<script src="./dico/motus-persos-info.js?v=2.10.0"></script>
-<script src="./dico/motus-persos-split.js?v=2.10.0"></script>
-<script src="./dico/motus-race.js?v=2.10.0"></script>
-<script src="./dico/motus-expert.js?v=2.10.0"></script>
-<script src="./profiles/config.js?v=2.10.0"></script>
-<script src="./profiles/profile.js?v=2.10.0"></script>
-<script src="./duel/duel.js?v=2.10.0"></script>
+<script src="./dico/motus-words.js?v=2.10.2"></script>
+<script src="./dico/motus-grammaire.js?v=2.10.2"></script>
+<script src="./dico/motus-halloween.js?v=2.10.2"></script>
+<script src="./dico/motus-noel.js?v=2.10.2"></script>
+<script src="./dico/motus-nouvelan.js?v=2.10.2"></script>
+<script src="./noel/avent.js?v=2.10.2"></script>
+<script src="./noel/traineau.js?v=2.10.2"></script>
+<script src="./nouvelan/feux.js?v=2.10.2"></script>
+<script src="./nouvelan/nouvelan.js?v=2.10.2"></script>
+<script src="./decors/decors.js?v=2.10.2"></script>
+<script src="./dico/motus-ortho.js?v=2.10.2"></script>
+<script src="./dico/motus-prenoms.js?v=2.10.2"></script>
+<script src="./dico/motus-prenoms-info.js?v=2.10.2"></script>
+<script src="./dico/motus-maladies.js?v=2.10.2"></script>
+<script src="./dico/motus-maladies-info.js?v=2.10.2"></script>
+<script src="./dico/motus-villes.js?v=2.10.2"></script>
+<script src="./dico/motus-villes-info.js?v=2.10.2"></script>
+<script src="./dico/motus-persos.js?v=2.10.2"></script>
+<script src="./dico/motus-persos-info.js?v=2.10.2"></script>
+<script src="./dico/motus-persos-split.js?v=2.10.2"></script>
+<script src="./dico/motus-race.js?v=2.10.2"></script>
+<script src="./dico/motus-expert.js?v=2.10.2"></script>
+<script src="./profiles/config.js?v=2.10.2"></script>
+<script src="./profiles/profile.js?v=2.10.2"></script>
+<script src="./duel/duel.js?v=2.10.2"></script>
 <script>
 (() => {
   "use strict";
@@ -1391,7 +1411,7 @@
 
   const DAILY_POOL = POOLS.normal;   // mot du jour : 6 à 8 lettres
 
-  const VERSION = "2.10.0";
+  const VERSION = "2.10.2";
   const MAX_ROWS = 6;
   const DEFI_STEPS = ["court","normal","long"];   // 3 mots : court, moyen, long
   const DEFI_LIMIT = 15*60*1000;                 // 15 minutes pour les 3 mots
@@ -1723,27 +1743,96 @@
       });
       return;
     }
-    // pas d'installation possible par le site : la marche à suivre
+    installGuide();
+  }
+  /* Le site ne peut pas créer l'icône lui-même (iPhone, certains Android) : on
+     montre la marche à suivre, étape par étape, dans une fenêtre qui reste.
+     Trois pièges sur iPhone :
+       • depuis iOS 26, « Partager » est rangé derrière le bouton ••• de Safari ;
+       • une page ouverte depuis Messenger, Instagram… ne propose pas l'ajout ;
+       • l'icône a son PROPRE stockage : le jeu y démarre à zéro. D'où le code. */
+  function dansUneAppli(){
+    const ua = navigator.userAgent || "";
+    return /FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|TikTok|musical_ly|BytedanceWebview|Line\/|; wv\)/i.test(ua)
+      || (plateforme() === "ios" && !/Safari\//.test(ua));
+  }
+  function installEtapes(){
     const ua = navigator.userAgent || "", p = plateforme();
-    let t;
+    const part = '<b>Partager</b> <svg class="ig-part" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M7 11H5v10h14V11h-2"/></svg>';
+    if(dansUneAppli()) return { titre:"Ouvre d'abord le jeu dans " + (p==="ios" ? "Safari" : "ton navigateur"), adresse:true, l:[
+      "Tu es dans le navigateur d'une autre appli, qui ne permet pas l'ajout.",
+      "Copie l'adresse ci-dessous.",
+      "Ouvre <b>" + (p==="ios" ? "Safari 🧭" : "Chrome") + "</b>, colle l'adresse, puis reviens sur ce bouton." ]};
     if(p === "ios"){
-      t = /CriOS|EdgiOS/.test(ua)
-        ? "Touche le bouton Partager ⬆️ (en haut à droite), puis « Sur l'écran d'accueil »."
-        : /FxiOS/.test(ua)
-        ? "Ouvre le menu ☰, puis Partager ⬆️ et « Sur l'écran d'accueil »."
-        : "Dans Safari : touche le bouton Partager ⬆️ en bas de l'écran, puis « Sur l'écran d'accueil ».";
-    } else if(p === "android"){
-      t = /SamsungBrowser/.test(ua)
-        ? "Ouvre le menu ☰ en bas, puis « Ajouter page à » et « Écran d'accueil »."
-        : /Firefox/.test(ua)
-        ? "Ouvre le menu ⋮, puis « Installer » (ou « Ajouter à l'écran d'accueil »)."
-        : "Ouvre le menu ⋮ du navigateur, puis « Installer l'application » ou « Ajouter à l'écran d'accueil ».";
-    } else {
-      t = "Dans Chrome ou Edge : clique sur l'icône d'installation à droite de la barre d'adresse (un écran avec une flèche), "
-        + "ou ouvre le menu ⋮ puis « Installer Mot en Six ». Sur téléphone, ouvre le jeu dans le navigateur et reviens ici.";
+      const fin = ["Fais défiler la liste vers le bas et touche <b>Sur l'écran d'accueil ➕</b>.<small>Tu ne le vois pas ? Touche d'abord « En voir plus » ou « Plus ».</small>",
+                   "Touche <b>Ajouter</b>, en haut à droite."];
+      if(/CriOS|EdgiOS/.test(ua)) return { l:["Touche " + part + " à droite de la barre d'adresse.", ...fin] };
+      if(/FxiOS/.test(ua)) return { l:["Ouvre le menu <b>☰</b>, puis " + part + ".", ...fin] };
+      if(/iPad|Macintosh/.test(ua)) return { l:["Touche " + part + " en haut à droite de Safari.", ...fin] };
+      const v = +((ua.match(/Version\/(\d+)/) || [])[1] || 0);
+      const barre = "<small>La barre a disparu ? Ferme cette fenêtre et fais glisser la page vers le bas.</small>";
+      return { l:[ v >= 26
+        ? "Tout en bas de Safari, touche <b class=\"ig-pts\">•••</b> puis " + part + ".<small>Si " + part + " est déjà visible dans la barre, touche-le directement.</small>" + barre
+        : "Tout en bas de Safari, touche " + part + "." + "<small>Tu vois plutôt <b class=\"ig-pts\">•••</b> ? Touche-le, « Partager » est dedans.</small>" + barre, ...fin ]};
     }
-    if(h) h.textContent = t;
-    toast("📲 " + t, 6000);
+    if(p === "android") return { l: /SamsungBrowser/.test(ua)
+        ? ["Ouvre le menu <b>☰</b> en bas de l'écran.", "Touche <b>Ajouter page à</b>, puis <b>Écran d'accueil</b>."]
+        : ["Ouvre le menu <b>⋮</b> du navigateur.", "Touche <b>Installer l'application</b> ou <b>Ajouter à l'écran d'accueil</b>."] };
+    return { l:["Dans Chrome ou Edge, clique sur l'icône d'installation à droite de la barre d'adresse (un écran avec une flèche).",
+                "Tu ne la vois pas ? Ouvre le menu <b>⋮</b>, puis <b>Installer Mot en Six</b>."] };
+  }
+  function installGuide(){
+    const e = installEtapes(), S = (window.Profile && Profile.state) || {}, joue = (S.games||0) > 0 || !!S.pseudo;
+    const code = plateforme() === "ios" && joue && !e.adresse;
+    const copie = (id, t) => '<div class="ig-code"><code id="' + id + '">' + t + '</code><button class="btn" data-ig="' + id + '">Copier</button></div>';
+    $("installCorps").innerHTML = '<h2>📲 ' + (e.titre || "Sur ton écran d'accueil") + '</h2>'
+      + (code ? '<div class="ig-avant"><b>D\'abord, garde ton code.</b> Sur iPhone, l\'icône démarre avec un jeu neuf : ce code y ramène ton compte.' + copie("igCode", "…") + '</div>' : '')
+      + '<ol class="ig-l">' + e.l.map(x=>'<li><span>' + x + '</span></li>').join("") + (code ? '<li><span>Ouvre l\'icône <b>Mot en Six</b> et touche <b>J\'ai déjà un compte</b> pour coller ton code.</span></li>' : '') + '</ol>'
+      + (e.adresse ? copie("igLien", location.origin + location.pathname) : '');
+    if(code) Profile.codeCompte().then(c=>{ const x = $("igCode"); if(x) x.textContent = c; });
+    $("installCorps").querySelectorAll("[data-ig]").forEach(b=>b.addEventListener("click", ()=>{
+      const c = $(b.dataset.ig), t = c.textContent;
+      const manuel = ()=>{ const r = document.createRange(); r.selectNodeContents(c); const s = getSelection(); s.removeAllRanges(); s.addRange(r); toast("Garde le doigt sur le texte pour le copier", 2600); };
+      try{ navigator.clipboard.writeText(t).then(()=>{ b.textContent = "Copié ✓"; }, manuel); }catch(x){ manuel(); }
+    }));
+    $("installOverlay").classList.add("open");       // par-dessus le profil, qui reste ouvert derrière
+  }
+  /* Proposition spontanée, une fois que la personne aime le jeu (3 parties) :
+     Android et ordinateur installent en un geste ; l'iPhone n'autorise aucun
+     site à créer l'icône lui-même, on y ouvre le guide. Jamais pendant une
+     partie, trois fois au plus, à trente jours d'écart. */
+  function installProposer(){
+    const p = plateforme(), S = (window.Profile && Profile.state) || {}, v = store.get("motus.installVu", null) || {n:0, at:0};
+    if(estInstalle() || store.get("motus.installe", false) || dansUneAppli()) return true;
+    if((S.games||0) < 3 || v.n >= 3 || Date.now() - v.at < 30*86400000) return true;
+    if(p !== "ios" && !invitInstall) return false;          // le navigateur n'est pas (encore) prêt
+    if(document.hidden || MotusPont.occupe()) return false;
+    store.set("motus.installVu", {n:v.n+1, at:Date.now()});
+    $("installCorps").innerHTML = '<img class="ig-icone" src="./icons/icon-192.png" alt=""><h2>Installer un raccourci ?</h2>'
+      + '<p class="sub">Mot en Six sur ton écran d\'accueil, comme une appli : en plein écran, et même sans connexion.</p>'
+      + '<button class="btn" id="igOui">' + (p === "ios" ? "Montre-moi comment" : "📲 Installer") + '</button><button class="btn ghost" id="igNon">Plus tard</button>';
+    $("igOui").addEventListener("click", ()=>{ $("installOverlay").classList.remove("open"); installer(); });
+    $("igNon").addEventListener("click", ()=>$("installOverlay").classList.remove("open"));
+    $("installOverlay").classList.add("open");
+    return true;
+  }
+  /* Première ouverture de l'icône sur iPhone : le stockage est vide même si la
+     personne joue depuis des mois dans Safari. On le lui demande d'emblée. */
+  function installAccueil(suite){
+    $("installCorps").innerHTML = '<h2>👋 Bienvenue</h2><p class="sub">Tu jouais déjà à Mot en Six dans Safari ou sur un autre téléphone ? Retrouve ton compte avec ton code.</p>'
+      + '<button class="btn" id="igRetrouver">J\'ai déjà un compte</button><button class="btn ghost" id="igNeuf">Je découvre le jeu</button>';
+    const o = $("installOverlay"); o.classList.add("open");
+    let fait = false;
+    const fermer = ()=>{ if(fait) return; fait = true; o.classList.remove("open"); suite(); };
+    $("igNeuf").addEventListener("click", fermer);
+    $("installFermer").addEventListener("click", fermer, {once:true});
+    $("igRetrouver").addEventListener("click", ()=>{
+      fait = true; o.classList.remove("open"); store.set("motus.tour", true);
+      Profile.open(motusStatsHTML());
+      const b = $("compteBox"), c = $("restoreCode");
+      if(b) b.open = true;
+      if(c){ c.scrollIntoView({block:"center"}); c.focus(); }
+    });
   }
   function sonPaint(){
     const b=$("sonBtn"); if(!b) return;
@@ -3735,6 +3824,7 @@
     $("tourOverlay").classList.remove("open");
     if(jouer) requestMode("daily");
   }
+  $("installFermer").addEventListener("click", ()=>$("installOverlay").classList.remove("open"));
   $("tourNext").addEventListener("click", ()=>{
     if(tourStep < TOUR.length-1){ tourStep++; tourShow(); }
     else tourEnd(true);
@@ -7622,6 +7712,7 @@
     // le guide de démarrage se quitte par « Passer » : un clic à côté le
     // fermerait sans le marquer comme vu, il reviendrait au lancement suivant
     if(o.id === "tourOverlay") return;
+    if(o.id === "installOverlay"){ if(e.target===o) $("installFermer").click(); return; }   // rend la fenêtre du dessous
     if(e.target===o) closeOverlays();
   }));
   window.addEventListener("resize", ()=>{ if(len) computeSizing(); });
@@ -7762,6 +7853,7 @@
     store.set("motus.noelTheme", !noelThemeVoulu()); hwAppliquerTheme(); noelAppliquerTheme();
   });
   if(window.NouvelAn) NouvelAn.demarrer();
+  setTimeout(function essai(){ if(!installProposer()) setTimeout(essai, 5000); }, 9000);
   $("modeAvent").addEventListener("click", ()=>{ closeOverlays(); if(window.Avent) Avent.ouvrir(); });
   $("hwThemeBtn").addEventListener("click", ()=>{
     store.set("motus.hwTheme", !hwThemeVoulu()); hwAppliquerTheme();
@@ -7797,11 +7889,12 @@
   // Premier lancement : le guide remplace l'ancien pavé de règles.
   if(!inviteEnCours && !store.get("motus.tour",false) && !store.get("motus.seen",false)){
     store.set("motus.seen",true);
-    tourStep = 0; setTimeout(tourShow, 400);
+    tourStep = 0;
+    setTimeout(estInstalle() && plateforme() === "ios" ? ()=>installAccueil(tourShow) : tourShow, 400);
   }
 })();
 </script>
-<script src="./boutique/boutique.js?v=2.10.0"></script>
+<script src="./boutique/boutique.js?v=2.10.2"></script>
 <noscript><p><a href="./decouvrir.html">Découvrir Mot en Six, le jeu de mots en français</a></p></noscript>
 </body>
 </html>

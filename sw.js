@@ -1,6 +1,6 @@
 /* Mot en Six — service worker */
-const CACHE = "motus-v140";
-const V = "2.10.0";   // doit correspondre au ?v= des <script> de index.html
+const CACHE = "motus-v142";
+const V = "2.10.2";   // doit correspondre au ?v= des <script> de index.html
 const ASSETS = [
   "./",
   "./index.html",

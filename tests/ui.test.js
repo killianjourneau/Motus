@@ -12,7 +12,7 @@ module.exports = async function ({ groupe, verifie, ignore, ok, egal, vide }) {
     return;
   }
 
-  const NOMS = ["applyTheme", "toggleTheme", "setTheme:t=>{theme=t;}", "getTheme:()=>theme",
+  const NOMS = ["applyTheme", "setTheme:t=>{theme=t;}", "getTheme:()=>theme",
                 "renderPersonalize", "motusStatsHTML",
                 "notifState", "notifEnable", "notifDisable", "notify", "notifDefense", "notifDaily",
                 "tourShow", "TOUR", "getMode:()=>mode"];
@@ -70,16 +70,6 @@ module.exports = async function ({ groupe, verifie, ignore, ok, egal, vide }) {
       if (d < 150) soucis.push(nom + " (écart " + Math.round(d) + ", trop faible)");
     }
     vide(soucis);
-  });
-
-  verifie("la bascule rapide conserve le caractère accessible", () => {
-    const attendu = { dark:"light", light:"dark", "dark-a":"light-a", "light-a":"dark-a" };
-    const soucis = [];
-    for (const [depart, arrivee] of Object.entries(attendu)) {
-      th.w.__t.setTheme(depart); th.w.__t.toggleTheme();
-      if (th.w.__t.getTheme() !== arrivee) soucis.push(depart + " → " + th.w.__t.getTheme());
-    }
-    vide(soucis, "un thème accessible ne doit pas se perdre d'un simple appui");
   });
 
   verifie("la couleur d'accent reste indépendante des couleurs de jeu", () => {
@@ -304,5 +294,17 @@ module.exports = async function ({ groupe, verifie, ignore, ok, egal, vide }) {
     const ov = app.d.getElementById("tourOverlay");
     app.clic(ov); await app.attendre(40);
     ok(ov.classList.contains("open"));
+  });
+
+  verifie("guide d'installation : le bon chemin pour chaque navigateur", () => {
+    const idx = require("fs").readFileSync(require("path").join(__dirname, "..", "index.html"), "utf8");
+    const bloc = idx.slice(idx.indexOf("  function plateforme(){"), idx.indexOf("  function installPaint(){"))
+               + idx.slice(idx.indexOf("  function dansUneAppli(){"), idx.indexOf("  function installGuide(){"));
+    const pour = (ua) => { const e = new Function("navigator", bloc + "return installEtapes();")({ userAgent: ua, maxTouchPoints: 5 }); return (e.titre || "") + e.l.join(" "); };
+    const i = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ";
+    ok(/•••/.test(pour(i + "Version/26.2 Mobile/15E148 Safari/604.1").split("Partager")[0]), "iOS 26 : passer d'abord par •••");
+    ok(!/•••/.test(pour(i + "Version/17.5 Mobile/15E148 Safari/604.1").split("Partager")[0]), "iOS 17 : Partager est dans la barre");
+    ok(/barre d'adresse/.test(pour(i + "CriOS/140.0 Mobile/15E148 Safari/604.1")), "Chrome sur iPhone");
+    ok(/dans Safari/.test(pour(i + "Mobile/15E148 Instagram 300.0")), "navigateur d'une autre appli");
   });
 };
