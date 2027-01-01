@@ -92,6 +92,7 @@
              royParties:0, royVictoires:0, royPodiums:0, royMeilleurTotal:0, royCodes:{}, royBilan:0, royJouees:0,
              gramJours:0, gramParfaits:0, gramSerie:0, gramBestSerie:0, gramBonnes:0, gramDernier:"",
              hwPeur:0, hwPeurWin:0, hwBonbonsTotal:0, hwBonbonsBest:0, hwJours:[],
+             bnGrilles:0, bnParfaites:0,
              anCadeau:0, fxSpectacles:0, fxMeilleur:0, fxSerie:0, fxTirees:0,
              trCourses:0, trMeilleur:0, trObstacles:0, trCadeaux:0,
              orthoJours:0, orthoParfaits:0, orthoSerie:0, orthoBestSerie:0, orthoBonnes:0, orthoDernier:"",
@@ -196,6 +197,10 @@
     {id:"tr100",   e:"🪓", n:"Bûcheron des neiges",d:"Faire exploser 100 obstacles en Traîneau", c:"Saison", t:function(b){return (b.trObstacles||0)>=100;}, p:[function(b){return b.trObstacles||0;},100]},
     {id:"tr50",    e:"📮", n:"Postier du Père Noël", d:"Ramasser 50 cadeaux en Traîneau", c:"Saison", t:function(b){return (b.trCadeaux||0)>=50;}, p:[function(b){return b.trCadeaux||0;},50]},
     {id:"anCadeau", e:"🎁", n:"Bonne année !",       d:"Récupérer le cadeau du 1er janvier", c:"Saison", t:function(b){return (b.anCadeau||0)>=1;}},
+    {id:"bn1",     e:"🕛", n:"Premier minuit",     d:"Terminer une grille du jour de « Bonne année »", c:"Saison", t:function(b){return (b.bnGrilles||0)>=1;}},
+    {id:"bn12",    e:"🗓️", n:"Année complète",     d:"Allumer les douze mois de « Bonne année »", c:"Saison", t:function(b){return (b.bnGrilles||0)>=12;}, p:[function(b){return b.bnGrilles||0;},12]},
+    {id:"bn31",    e:"🎇", n:"Tout janvier",       d:"Terminer les 31 grilles du jour de « Bonne année »", c:"Saison", t:function(b){return (b.bnGrilles||0)>=31;}, p:[function(b){return b.bnGrilles||0;},31]},
+    {id:"bnTrois", e:"⏰", n:"Pile à l'heure",      d:"Terminer 7 grilles du jour de « Bonne année » sans indice", c:"Saison", t:function(b){return (b.bnParfaites||0)>=7;}, p:[function(b){return b.bnParfaites||0;},7]},
     {id:"an1",     e:"🎆", n:"Première mèche",     d:"Tirer un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxSpectacles||0)>=1;}},
     {id:"an3000",  e:"🌃", n:"La belle bleue",     d:"Marquer 3 000 points en un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxMeilleur||0)>=3000;}, p:[function(b){return b.fxMeilleur||0;},3000]},
     {id:"an8000",  e:"🌟", n:"Maître artificier",  d:"Marquer 8 000 points en un feu d'artifice du jour", c:"Saison", t:function(b){return (b.fxMeilleur||0)>=8000;}, p:[function(b){return b.fxMeilleur||0;},8000]},
@@ -504,6 +509,18 @@
     }
   }
 
+  /* « Bonne année » : les grilles faites sont réunies (la meilleure note de
+     chacune). Une partie en cours est reprise si cet appareil n'en a pas. */
+  function fusionAnnee(a) {
+    if (!a || typeof a !== "object" || !a.annee || !a.faites) return;
+    var m = store.get("motus.annee", null), avant = JSON.stringify(m);
+    if (!m || (m.annee || "") < a.annee) m = { annee: a.annee, faites: {}, cours: {} };
+    if (m.annee !== a.annee) return;
+    Object.keys(a.faites).forEach(function (k) { if (/^\d{1,2}$/.test(k)) m.faites[k] = Math.max(+m.faites[k] || 0, Math.min(3, +a.faites[k] || 0)); });
+    Object.keys(a.cours || {}).forEach(function (k) { if (/^\d{1,2}$/.test(k) && !m.cours[k] && !m.faites[k] && a.cours[k] && Array.isArray(a.cours[k].mots) && Array.isArray(a.cours[k].vues) && Array.isArray(a.cours[k].bonus)) m.cours[k] = a.cours[k]; });
+    if (JSON.stringify(m) !== avant) store.set("motus.annee", m);
+  }
+
   var sansEcrire = false;      // vrai pendant la reprise de ce qu'un autre onglet vient d'écrire
   function saveLocal() {
     if (sansEcrire) return;
@@ -754,7 +771,7 @@
      l'administrateur annule la fusion, l'appareil revient tout seul. */
   var CLE_AVANT = "motus.avantFusion";
   var CLES_COMPTE = ["motus.profile", "motus.jetons", "motus.boutique", "motus.hintGrants", "motus.hintEarned", "motus.hintSpent",
-                     "motus.rpg2", "motus.rpg2.seen", "motus.rpg2.secrets", "motus.rpg2.progress"];
+                     "motus.rpg2", "motus.rpg2.seen", "motus.rpg2.secrets", "motus.rpg2.progress", "motus.annee"];
   function photoAvantFusion() {
     try {
       var p = {}; CLES_COMPTE.forEach(function (k) { var v = localStorage.getItem(k); if (v != null) p[k] = v; });
@@ -835,6 +852,7 @@
                                      jetons: state.jetons || null,
                                      cumul: state.cumul || null,
                                      quete: lireQuete(),
+                                     annee: store.get("motus.annee", null),
                                      xpJour: state.xpJour || null }
     };
     return rpcP("profil_ecrire", donnees).then(function () { return true; }).catch(function (e) {
@@ -944,6 +962,7 @@
     state.eloGames = rem.elo_games || 0;
     if (autre) verserAutre(rem); else fusionCumul(rem);
     fusionQuete(rem.data && rem.data.quete);
+    fusionAnnee(rem.data && rem.data.annee);
     if (!state.pseudo && rem.pseudo) state.pseudo = rem.pseudo;
 
     var d = rem.data || {};
@@ -1295,6 +1314,7 @@
         <button class="rk-tab" data-td="ortho">🔤 Ortho.</button>
         <button class="rk-tab hw-tab" data-td="peur" style="display:none">🎃 Peur</button>
         <button class="rk-tab hw-tab" data-td="bonbons" style="display:none">🍬 Bonbons</button>
+        <button class="rk-tab bn-tab" data-td="annee" style="display:none">🕛 Année</button>
         <button class="rk-tab an-tab" data-td="feux" style="display:none">🎆 Feux</button>
       </div>
       <button class="btn ghost refresh-btn" id="btnRefreshToday">↻ Actualiser</button>
@@ -1671,6 +1691,8 @@
         function (x) { x.style.display = actif ? "" : "none"; });
       var an = window.MOTUS_NOUVELAN, tAn = document.querySelector("#todayTabs .an-tab");
       if (tAn) tAn.style.display = (an && j >= an.debut && j <= an.fin) ? "" : "none";
+      var bn = window.MOTUS_ANNEE, tBn = document.querySelector("#todayTabs .bn-tab");
+      if (tBn) tBn.style.display = (bn && j >= bn.debut && j <= bn.fin) ? "" : "none";
       loadToday();
     }
   }
@@ -1798,7 +1820,7 @@
      comme prochain objectif, il ne peut pas être obtenu. */
   function horsSaison(bd) {
     if (bd.c !== "Saison") return false;
-    var j = todayStr(), ev = bd.id.indexOf("hw") === 0 ? window.MOTUS_HALLOWEEN : bd.id.indexOf("an") === 0 ? window.MOTUS_NOUVELAN : window.MOTUS_NOEL;
+    var j = todayStr(), ev = bd.id.indexOf("hw") === 0 ? window.MOTUS_HALLOWEEN : bd.id.indexOf("bn") === 0 ? window.MOTUS_ANNEE : bd.id.indexOf("an") === 0 ? window.MOTUS_NOUVELAN : window.MOTUS_NOEL;
     // le cadeau du Nouvel An ne se récupère qu'un seul jour
     if (bd.id === "anCadeau" && ev && j !== ev.cadeau.jour) return true;
     return !ev || j < ev.debut || j > ev.fin;
@@ -1931,6 +1953,8 @@
     // plus il y a de bonbons, mieux c'est : classement décroissant
     bonbons: { art:"les ", label:"bonbons du jour", barres:"aucune", ordre:"desc", score:true,
                unite:function(n){ return n + " bonbon" + (n>1?"s":""); } },
+    annee: { art:"le ", label:"« Bonne année » du jour", barres:"aucune", sansMoyenne:true, ordre:"desc", score:true,
+            unite:function(n){ var b = n % 1000; return "⭐".repeat(Math.max(1, Math.min(3, Math.floor(n / 1000)))) + " " + b + " bonus"; } },
     feux: { art:"le ", label:"feu d'artifice du jour", barres:"aucune", ordre:"desc", score:true,
             unite:function(n){ return n + " point" + (n>1?"s":""); } },
     traineau: { art:"le ", label:"Traîneau du jour", barres:"aucune", ordre:"desc", score:true,
@@ -1966,7 +1990,7 @@
         var sc = rows.map(function (x) { return x.tries || 0; });
         var best = sc.length ? Math.max.apply(null, sc) : 0;
         var moy = sc.length ? Math.round(sc.reduce(function (a, b) { return a + b; }, 0) / sc.length) : 0;
-        html += '<div class="dist-title">Record du jour : ' + conf.unite(best) + " · moyenne : " + conf.unite(moy) + "</div>";
+        html += '<div class="dist-title">Record du jour : ' + conf.unite(best) + (conf.sansMoyenne ? "" : " · moyenne : " + conf.unite(moy)) + "</div>";
       } else {
         html += '<div class="dist-title">' + pct + "% de réussite (" + solved + "/" + total + ")</div>";
       }
@@ -2223,6 +2247,13 @@
     },
 
     /* Bonne année : le feu d'artifice du jour, et le cadeau du 1er janvier. */
+    anneeDone: function (o) {
+      joue();
+      o = o || {};
+      state.b.bnGrilles = Math.max((state.b.bnGrilles || 0), +o.total || 0);
+      if (o.etoiles === 3) state.b.bnParfaites = Math.max(state.b.bnParfaites || 0, +o.parfaites || 0);
+      saveLocal(); checkBadges(); pushDebounced(); refreshOpen();
+    },
     feuxDone: function (o) {
       joue();
       o = o || {};

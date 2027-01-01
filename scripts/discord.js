@@ -61,8 +61,11 @@ function bonneAnnee(d) {
     const w = {};
     new Function("window", fs.readFileSync(path.join(RACINE, "dico", "motus-nouvelan.js"), "utf8"))(w);
     const N = w.MOTUS_NOUVELAN, k = cleDuJour(d);
-    if (!N || k < N.debut || k > N.fin) return [];
-    const l = ["🎆 **Feu d'artifice** — tape les mots, embrase le ciel"];
+    new Function("window", fs.readFileSync(path.join(RACINE, "dico", "motus-annee.js"), "utf8"))(w);
+    const A = w.MOTUS_ANNEE, l = [];
+    if (A && k >= A.debut && k <= A.fin) l.push("🕛 **Bonne année** — la grille du jour, sans chrono (" + (+k.slice(8)) + " / 31)");
+    if (!N || k < N.debut || k > N.fin) return l;
+    l.push("🎆 **Feu d'artifice** — tape les mots, embrase le ciel");
     if (k === N.cadeau.jour) l.unshift("🎁 **Bonne année " + N.annee + " !** " + N.cadeau.jetons + " jetons d'indice à récupérer aujourd'hui seulement");
     return l;
   } catch (e) { return []; }

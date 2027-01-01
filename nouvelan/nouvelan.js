@@ -133,7 +133,14 @@
   function $(id) { return document.getElementById(id); }
   function maj() {
     var on = actif(), e = etatCadeau();
-    ["anSection", "nouvAn"].forEach(function (id) { var x = $(id); if (x) x.style.display = on ? "" : "none"; });
+    // « Bonne année » (nouvelan/annee.js) dure tout janvier, le reste s'arrête le 6
+    var jeu = window.BonneAnnee, long = !!(jeu && jeu.actif());
+    [["anSection", on || long], ["nouvAn", on], ["nouvAnnee", long], ["modeFeux", on], ["anThemeBtn", on], ["modeAnnee", long]].forEach(function (c) { var x = $(c[0]); if (x) x.style.display = c[1] ? "" : "none"; });
+    if ($("anFin")) $("anFin").textContent = long ? "jusqu'au 31 janvier" : "jusqu'au 6 janvier";
+    if (jeu && $("modeAnnee")) {
+      $("modeAnnee").classList.toggle("fait", jeu.faitAujourdhui());
+      $("modeAnneeSub").textContent = jeu.faitAujourdhui() ? "Faite ✓ · " + jeu.mois() + " mois sur 12" : jeu.mois() ? "Grille du jour · " + jeu.mois() + " mois sur 12" : "Fais sonner minuit";
+    }
     var b = $("anCadeau");
     if (b) {
       b.style.display = on && e !== "non" ? "" : "none"; b.classList.toggle("fait", e === "recu");

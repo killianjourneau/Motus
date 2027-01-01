@@ -15,13 +15,13 @@
 <meta property="og:title" content="Mot en Six — trouve le mot caché en 6 essais">
 <meta property="og:description" content="Mot du jour, grammaire et orthographe du jour, duels, Battle Royale et mode Junior. Gratuit, sans publicité, jouable hors-ligne.">
 <meta property="og:url" content="https://mot-en-six.gamesbyneur.workers.dev/">
-<meta property="og:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.2">
+<meta property="og:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.11.0">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Mot en Six — trouve le mot caché en 6 essais">
 <meta name="twitter:description" content="Mot du jour, grammaire et orthographe du jour, duels et Battle Royale.">
-<meta name="twitter:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.10.2">
+<meta name="twitter:image" content="https://mot-en-six.gamesbyneur.workers.dev/icons/apercu.png?v=2.11.0">
 <link rel="canonical" href="https://mot-en-six.gamesbyneur.workers.dev/">
 <script type="application/ld+json">
 {
@@ -822,8 +822,9 @@
         <button class="hw-theme-btn" id="hwThemeBtn" type="button"></button>
       </div>
       <div id="anSection" style="display:none">
-        <div class="mode-cat an-cat">🎆 Bonne année · jusqu'au 6 janvier</div>
+        <div class="mode-cat an-cat">🎆 Bonne année · <span id="anFin">jusqu'au 31 janvier</span></div>
         <div class="mode-grid">
+          <button class="mode-item nouveau an-item" data-mode="annee" id="modeAnnee"><span class="mi">🕛</span><b>Bonne année</b><i id="modeAnneeSub">Fais sonner minuit</i></button>
           <button class="mode-item nouveau an-item" data-mode="feux" id="modeFeux"><span class="mi">🎆</span><b>Feu d'artifice</b><i id="modeFeuxSub">Tape les mots, embrase le ciel</i></button>
           <button class="mode-item nouveau an-item" id="anCadeau"><span class="mi">🎁</span><b>Cadeau du Nouvel An</b><i id="anCadeauSub"></i></button>
         </div>
@@ -997,6 +998,7 @@
       <p class="nouveautes">📲 Un raccourci sur l'écran d'accueil (Profil → Raccourci)<br>
         🆘 Compte perdu ? Demande à le retrouver (Profil → Mon compte)<br>
         🔓 Les modes se débloquent en montant de niveau
+        <span id="nouvAnnee" style="display:none"><br>🕛 Bonne année : une grille de lettres par jour, sans chrono, jusqu'au 31 janvier</span>
         <span id="nouvAn" style="display:none"><br>🎆 Bonne année ! Le mode Feu d'artifice, jusqu'au 6 janvier</span>
         <span id="nouvNoel" style="display:none"><br>🎄 Jusqu'au 6 janvier : le Traîneau et le calendrier de l'avent</span></p>
       <button class="btn" id="btnRulesFromAbout">📖 Règles du jeu</button>
@@ -1335,31 +1337,33 @@
     </div>
   </div>
 
-<script src="./dico/motus-words.js?v=2.10.2"></script>
-<script src="./dico/motus-grammaire.js?v=2.10.2"></script>
-<script src="./dico/motus-halloween.js?v=2.10.2"></script>
-<script src="./dico/motus-noel.js?v=2.10.2"></script>
-<script src="./dico/motus-nouvelan.js?v=2.10.2"></script>
-<script src="./noel/avent.js?v=2.10.2"></script>
-<script src="./noel/traineau.js?v=2.10.2"></script>
-<script src="./nouvelan/feux.js?v=2.10.2"></script>
-<script src="./nouvelan/nouvelan.js?v=2.10.2"></script>
-<script src="./decors/decors.js?v=2.10.2"></script>
-<script src="./dico/motus-ortho.js?v=2.10.2"></script>
-<script src="./dico/motus-prenoms.js?v=2.10.2"></script>
-<script src="./dico/motus-prenoms-info.js?v=2.10.2"></script>
-<script src="./dico/motus-maladies.js?v=2.10.2"></script>
-<script src="./dico/motus-maladies-info.js?v=2.10.2"></script>
-<script src="./dico/motus-villes.js?v=2.10.2"></script>
-<script src="./dico/motus-villes-info.js?v=2.10.2"></script>
-<script src="./dico/motus-persos.js?v=2.10.2"></script>
-<script src="./dico/motus-persos-info.js?v=2.10.2"></script>
-<script src="./dico/motus-persos-split.js?v=2.10.2"></script>
-<script src="./dico/motus-race.js?v=2.10.2"></script>
-<script src="./dico/motus-expert.js?v=2.10.2"></script>
-<script src="./profiles/config.js?v=2.10.2"></script>
-<script src="./profiles/profile.js?v=2.10.2"></script>
-<script src="./duel/duel.js?v=2.10.2"></script>
+<script src="./dico/motus-words.js?v=2.11.0"></script>
+<script src="./dico/motus-grammaire.js?v=2.11.0"></script>
+<script src="./dico/motus-halloween.js?v=2.11.0"></script>
+<script src="./dico/motus-noel.js?v=2.11.0"></script>
+<script src="./dico/motus-nouvelan.js?v=2.11.0"></script>
+<script src="./noel/avent.js?v=2.11.0"></script>
+<script src="./noel/traineau.js?v=2.11.0"></script>
+<script src="./nouvelan/feux.js?v=2.11.0"></script>
+<script src="./dico/motus-annee.js?v=2.11.0"></script>
+<script src="./nouvelan/annee.js?v=2.11.0"></script>
+<script src="./nouvelan/nouvelan.js?v=2.11.0"></script>
+<script src="./decors/decors.js?v=2.11.0"></script>
+<script src="./dico/motus-ortho.js?v=2.11.0"></script>
+<script src="./dico/motus-prenoms.js?v=2.11.0"></script>
+<script src="./dico/motus-prenoms-info.js?v=2.11.0"></script>
+<script src="./dico/motus-maladies.js?v=2.11.0"></script>
+<script src="./dico/motus-maladies-info.js?v=2.11.0"></script>
+<script src="./dico/motus-villes.js?v=2.11.0"></script>
+<script src="./dico/motus-villes-info.js?v=2.11.0"></script>
+<script src="./dico/motus-persos.js?v=2.11.0"></script>
+<script src="./dico/motus-persos-info.js?v=2.11.0"></script>
+<script src="./dico/motus-persos-split.js?v=2.11.0"></script>
+<script src="./dico/motus-race.js?v=2.11.0"></script>
+<script src="./dico/motus-expert.js?v=2.11.0"></script>
+<script src="./profiles/config.js?v=2.11.0"></script>
+<script src="./profiles/profile.js?v=2.11.0"></script>
+<script src="./duel/duel.js?v=2.11.0"></script>
 <script>
 (() => {
   "use strict";
@@ -1411,7 +1415,7 @@
 
   const DAILY_POOL = POOLS.normal;   // mot du jour : 6 à 8 lettres
 
-  const VERSION = "2.10.2";
+  const VERSION = "2.11.0";
   const MAX_ROWS = 6;
   const DEFI_STEPS = ["court","normal","long"];   // 3 mots : court, moyen, long
   const DEFI_LIMIT = 15*60*1000;                 // 15 minutes pour les 3 mots
@@ -1563,12 +1567,14 @@
     },
     // combien de ces jetons ont déjà été reçus (sur cet appareil ou un autre)
     jetonsRecus: (cle, n) => { let r = 0; for(let i=1; i<=n; i++) if(jetons.set["cadeau:" + cle + ":" + i]) r++; return r; },
+    // « Bonne année » : un indice de plus contre un jeton de la réserve
+    depenserJeton: () => { if(hintBalance() < 1) return false; hintSpendOne(); refreshHintUI(); return true; },
     // Bonne année (nouvelan/nouvelan.js)
     jouerMode: (m) => requestMode(m),
     evenementsMaj: () => { hwAppliquerTheme(); noelAppliquerTheme(); majPastillesDuJour(); },
     // vrai si une fenêtre dérangerait : autre fenêtre ouverte, partie commencée, partie à plusieurs
     occupe: () => !!document.querySelector(".overlay.open") || !store.get("motus.tour", false)
-      || ["duel","race","defense","royale","bonbons","traineau","feux"].includes(mode) || (!ended && rowHasInput()),
+      || ["duel","race","defense","royale","bonbons","traineau","feux","annee"].includes(mode) || (!ended && rowHasInput()),
     mesure: (cle, parJour) => parJour ? mesureJour(cle) : mesure(cle),
     // la case où le joueur écrit (le chat vient s'installer près d'elle)
     caseActive: () => {
@@ -2196,6 +2202,7 @@
     if(mode==="bonbons"){ bbTouche(a); return; }
     if(mode==="traineau"){ if(window.Traineau) Traineau.touche(a); return; }
     if(mode==="feux"){ if(window.Feux) Feux.touche(a); return; }
+    if(mode==="annee"){ if(window.BonneAnnee) BonneAnnee.touche(a); return; }
     if(over) return;
     if(mode==="pendu"){
       if(/^[A-Z]$/.test(a)) penduGuess(a);
@@ -3198,7 +3205,7 @@
         .filter(([,k])=>(b[k]||0)>0).sort((x,y)=>(b[y[1]]||0)-(b[x[1]]||0));
       const maxM = Math.max(1, ...modes.map(([,k])=>b[k]||0));
       // exercices du jour : 60 derniers jours
-      const JEUX = [["motus","📅"],["defi","🔥"],["gram","✍️"],["ortho","🔤"],["peur","🎃"],["bonbons","🍬"],["avent","🗓️"],["traineau","🛷"],["feux","🎆"]];
+      const JEUX = [["motus","📅"],["defi","🔥"],["gram","✍️"],["ortho","🔤"],["peur","🎃"],["bonbons","🍬"],["avent","🗓️"],["traineau","🛷"],["feux","🎆"],["annee","🕛"]];
       const parJour = {};
       (f.jours||[]).forEach(r=>{ (parJour[r.day] = parJour[r.day] || {})[r.game] = r; });
       const cellule = (jeu, r) => {
@@ -3265,7 +3272,7 @@
     court:"Court", normal:"Normal", long:"Long", expert:"Expert", pendu:"Pendu", memo:"Mémorisation",
     prenoms:"Prénoms", maladies:"Maladies", villes:"Villes", persos:"Personnages",
     duel:"Duel", race:"Course", defense:"Défense", royale:"Battle Royale",
-    peur:"Mot terrifiant", bonbons:"Bonbons", avent:"Calendrier de l'avent", traineau:"Traîneau", feux:"Feu d'artifice",
+    peur:"Mot terrifiant", bonbons:"Bonbons", avent:"Calendrier de l'avent", traineau:"Traîneau", feux:"Feu d'artifice", annee:"Bonne année",
     jrintrus:"Intrus", jrnombre:"Compter", jrmemo:"Mémoire", jrlettre:"Lettres",
     rpg:"Quête (combats)"
   };
@@ -3276,7 +3283,7 @@
     ["⚔️ Multijoueur", ["duel","race","defense","royale"]],
     ["🎃 Halloween",   ["peur","bonbons"]],
     ["🎄 Noël",        ["avent","traineau"]],
-    ["🎆 Bonne année", ["feux"]],
+    ["🎆 Bonne année", ["feux","annee"]],
     ["🧸 Junior",      ["jrintrus","jrnombre","jrmemo","jrlettre"]],
     ["🗺️ Quête",       ["rpg"]]
   ];
@@ -3646,6 +3653,7 @@
     indice:   ()=> suite([784, 1047], 0.10),
     badge:    ()=> suite([523, 659, 784, 1047, 1319], 0.12),
     niveau:   ()=> suite([440, 554, 659, 880], 0.13),
+    cloche:   ()=> { note(392, 1.3, 0.10, "sine"); note(788, 0.8, 0.045, "sine"); note(1182, 0.45, 0.02, "triangle"); },   // le beffroi
     siffle:   ()=> souffle(0.5, 0.018, 1400, 3200),               // une fusée part
     boum:     (i)=> { note(70 + Math.random()*20, 0.35, 0.10 + (i||1)*0.02, "sine"); souffle(0.45 + (i||1)*0.12, 0.05 + (i||1)*0.015, 1100, 180); }
   };
@@ -5764,7 +5772,7 @@
   }
   function timerValue(){ return tTimer ? tElapsed + (Date.now()-tStart) : tElapsed; }
   function updateHud(){
-    const names={court:"Court",normal:"Normal",long:"Long",expert:"Expert",daily:"Mot du jour",defi:"Défi du jour",prenoms:"Prénoms",maladies:"Maladies",villes:"Villes",persos:"Personnages",duel:"Duel",race:"Course",defense:"Défense",pendu:"Le Pendu",memo:"Mémorisation",royale:"Battle Royale",gram:"Grammaire du jour",ortho:"Orthographe du jour",peur:"Mot terrifiant",bonbons:"Bonbons",avent:"Calendrier de l'avent",traineau:"Traîneau",feux:"Feu d'artifice"};
+    const names={court:"Court",normal:"Normal",long:"Long",expert:"Expert",daily:"Mot du jour",defi:"Défi du jour",prenoms:"Prénoms",maladies:"Maladies",villes:"Villes",persos:"Personnages",duel:"Duel",race:"Course",defense:"Défense",pendu:"Le Pendu",memo:"Mémorisation",royale:"Battle Royale",gram:"Grammaire du jour",ortho:"Orthographe du jour",peur:"Mot terrifiant",bonbons:"Bonbons",avent:"Calendrier de l'avent",traineau:"Traîneau",feux:"Feu d'artifice",annee:"Bonne année"};
     let label = names[mode]||"";
     if(mode==="race") label = "Course · " + raceThemeName(raceTheme);
     if(mode==="expert") label = "Expert" + (expertRare ? " · mots rares" : "");
@@ -5788,7 +5796,7 @@
     } else if(mode==="avent"){
       store.set("motus.avent", {n:aventNum, key:aventKey, guesses, done:over, won, ms:timerValue()});
       store.set("motus.last","avent");
-    } else if(mode==="bonbons" || mode==="traineau" || mode==="feux"){
+    } else if(mode==="bonbons" || mode==="traineau" || mode==="feux" || mode==="annee"){
       return;                                   // les mini-jeux gèrent leur propre sauvegarde
     } else if(mode==="defi"){
       store.set("motus.defi", {day:defiKey, step:defiStep, guesses, over, won,
@@ -5877,7 +5885,9 @@
     bbArreter();
     if(m!=="traineau" && window.Traineau) Traineau.arreter();     // quitter le Traîneau arrête la course
     if(m!=="feux" && window.Feux) Feux.arreter();
+    if(m!=="annee" && window.BonneAnnee) BonneAnnee.arreter();
     if(m==="feux"){ fxOuvrir(); return; }
+    if(m==="annee"){ anneeOuvrir(); return; }
     if(m==="traineau"){ trOuvrir(); return; }
     if(m==="peur"){ enterPeur(); return; }
     if(m==="avent"){ if(window.Avent) Avent.ouvrir(); return; }
@@ -5985,7 +5995,7 @@
   }
   // depuis le calendrier : une partie en cours se perdrait, on demande d'abord
   function aventDemander(n){
-    const risque = mode!=="daily" && mode!=="peur" && mode!=="avent" && mode!=="bonbons" && mode!=="traineau" && mode!=="feux" && mode!=="defi" && mode!=="duel" && mode!=="race" && !ended && rowHasInput();
+    const risque = mode!=="daily" && mode!=="peur" && mode!=="avent" && mode!=="bonbons" && mode!=="traineau" && mode!=="feux" && mode!=="annee" && mode!=="defi" && mode!=="duel" && mode!=="race" && !ended && rowHasInput();
     if(risque) askConfirm("Ouvrir la case " + n + " ?", "La partie en cours sera perdue.", ()=>{ closeOverlays(); enterAvent(n); });
     else { closeOverlays(); duelPause(); racePause(); bbArreter(); enterAvent(n); }
   }
@@ -6034,6 +6044,25 @@
     setActiveSeg("traineau"); updateHud();
     store.set("motus.last","free");
     Traineau.ouvrir();
+  }
+
+  /* ================= « BONNE ANNÉE » (janvier) =================
+     Tout le jeu est dans nouvelan/annee.js ; il cache lui-même le clavier. */
+  function anneeOuvrir(){
+    if(!window.BonneAnnee || !BonneAnnee.actif()){
+      const N = window.MOTUS_ANNEE;
+      toast(N && todayKey() < N.debut ? "« Bonne année » commence le 1er janvier à minuit 🕛" : "« Bonne année » revient en janvier prochain 🕛", 2600);
+      startFree("normal"); return;
+    }
+    bbArreter();
+    mode="annee"; over=false; ended=false; won=false; guesses=[]; rowStates=[];
+    fermerZones();
+    board.style.display="none"; board.style.pointerEvents="none";
+    $("timer").style.display="none";
+    resetKeyboardColors();
+    setActiveSeg("annee"); updateHud();
+    store.set("motus.last","free");
+    BonneAnnee.ouvrir();
   }
 
   /* ================= FEU D'ARTIFICE (Bonne année) =================
@@ -7329,7 +7358,7 @@
     else timerReset();                                        // mot pas encore entamé
   }
 
-  const MODE_LABELS={daily:"📅 Mot du jour",defi:"🔥 Défi du jour",court:"🐤 Court",normal:"🎯 Normal",long:"🐘 Long",expert:"🎓 Expert",prenoms:"👶 Prénoms",maladies:"🩺 Maladies",villes:"🏙️ Villes",persos:"🎭 Personnages",duel:"⚔️ Duel",race:"⌨️ Course",defense:"🛡️ Défense",pendu:"🪢 Le Pendu",memo:"🧠 Mémorisation",royale:"👑 Battle Royale",gram:"✍️ Grammaire du jour",ortho:"🔤 Orthographe du jour",peur:"🎃 Mot terrifiant",bonbons:"🍬 Bonbons",avent:"🗓️ Calendrier de l'avent",traineau:"🛷 Traîneau",feux:"🎆 Feu d'artifice"};
+  const MODE_LABELS={daily:"📅 Mot du jour",defi:"🔥 Défi du jour",court:"🐤 Court",normal:"🎯 Normal",long:"🐘 Long",expert:"🎓 Expert",prenoms:"👶 Prénoms",maladies:"🩺 Maladies",villes:"🏙️ Villes",persos:"🎭 Personnages",duel:"⚔️ Duel",race:"⌨️ Course",defense:"🛡️ Défense",pendu:"🪢 Le Pendu",memo:"🧠 Mémorisation",royale:"👑 Battle Royale",gram:"✍️ Grammaire du jour",ortho:"🔤 Orthographe du jour",peur:"🎃 Mot terrifiant",bonbons:"🍬 Bonbons",avent:"🗓️ Calendrier de l'avent",traineau:"🛷 Traîneau",feux:"🎆 Feu d'artifice",annee:"🕛 Bonne année"};
   function setActiveSeg(m){
     $("modeBtnLabel").textContent = MODE_LABELS[m] || m;
     document.querySelectorAll(".mode-item").forEach(b=>b.classList.toggle("active", b.dataset.mode===m));
@@ -7442,7 +7471,7 @@
     // revenir à un duel en cours ne doit jamais demander de confirmation
     if(m==="duel" && duelActive()){ switchMode(m); return; }
     if(m==="race" && raceActive()){ switchMode(m); return; }
-    const risque = mode!=="daily" && mode!=="peur" && mode!=="avent" && mode!=="bonbons" && mode!=="traineau" && mode!=="feux" && mode!=="defi" && mode!=="duel" && mode!=="race" && !ended && rowHasInput();
+    const risque = mode!=="daily" && mode!=="peur" && mode!=="avent" && mode!=="bonbons" && mode!=="traineau" && mode!=="feux" && mode!=="annee" && mode!=="defi" && mode!=="duel" && mode!=="race" && !ended && rowHasInput();
     if(risque) askConfirm("Changer de mode ?", "La partie en cours sera perdue.", ()=>switchMode(m));
     else switchMode(m);
   }
@@ -7454,16 +7483,18 @@
     if(m!=="duel" && m!=="race") duelEmoteBtnShow(false);
     // ces modes s'ouvrent par une fenêtre : en la refermant, on doit retrouver
     // une grille, pas l'écran vide laissé par le mini-jeu
-    if(["bonbons","traineau","feux"].includes(mode) && ["expert","duel","race","defense","royale"].includes(m)) startFree("normal");
+    if(["bonbons","traineau","feux","annee"].includes(mode) && ["expert","duel","race","defense","royale"].includes(m)) startFree("normal");
     if(m!=="bonbons") bbArreter();             // quitter le mini-jeu arrête sa boucle
     if(m!=="traineau" && window.Traineau) Traineau.arreter();
     if(m!=="feux" && window.Feux) Feux.arreter();
+    if(m!=="annee" && window.BonneAnnee) BonneAnnee.arreter();
     if(m==="daily") enterDaily();
     else if(m==="peur") enterPeur();
     else if(m==="avent"){ if(window.Avent) Avent.ouvrir(); }
     else if(m==="bonbons") bbOuvrir();
     else if(m==="traineau") trOuvrir();
     else if(m==="feux") fxOuvrir();
+    else if(m==="annee") anneeOuvrir();
     else if(m==="defi") enterDefi();
     else if(m==="expert") expertOpen();
     else if(m==="duel") duelOpen();
@@ -7489,7 +7520,7 @@
     const t = e.target, champ = t && (t.tagName==="INPUT" || t.tagName==="TEXTAREA" || t.isContentEditable)
                                  && t.offsetParent !== null;
     if(champ) return;
-    const bonbons = (mode==="bonbons" || mode==="traineau" || mode==="feux");
+    const bonbons = (mode==="bonbons" || mode==="traineau" || mode==="feux" || mode==="annee");
     if(!bonbons && document.querySelector(".overlay.open")) return;
     // é, è, ç… du clavier AZERTY comptent comme leur lettre de base
     let k = e.key;
@@ -7678,6 +7709,7 @@
     if(mode==="bonbons"){ bbOuvrir(); return; }
     if(mode==="traineau"){ if(!(window.Traineau && Traineau.enJeu)) trOuvrir(); return; }
     if(mode==="feux"){ if(!(window.Feux && Feux.enJeu)) fxOuvrir(); return; }
+    if(mode==="annee"){ anneeOuvrir(); return; }
     if(mode==="defi"){ switchMode("normal"); return; }         // le défi est unique aussi
     if(mode==="expert"){ startFree("expert"); return; }        // relance directe, sans rappeler les règles
     if(mode==="duel"){ duelOpen(); return; }                   // le duel se relance depuis sa fenêtre
@@ -7894,7 +7926,7 @@
   }
 })();
 </script>
-<script src="./boutique/boutique.js?v=2.10.2"></script>
+<script src="./boutique/boutique.js?v=2.11.0"></script>
 <noscript><p><a href="./decouvrir.html">Découvrir Mot en Six, le jeu de mots en français</a></p></noscript>
 </body>
 </html>
